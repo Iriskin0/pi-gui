@@ -483,3 +483,16 @@ h3 { margin: 14px 0 8px; font-size: 18px; font-weight: 600; letter-spacing: -0.0
 .pick strong { color: var(--ink-strong); font-weight: 600; }
 @media (max-width: 640px) { .focus { grid-template-columns: 1fr; gap: 4px; } .focus dd { margin-bottom: 14px; } }
 .compare .owner { display: block; font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--dim); margin-top: 2px; }
+
+/* Linux and changelog pages */
+.linux-video { margin-top: 36px; }
+.linux-video video { width: 100%; aspect-ratio: 1920 / 1200; display: block; }
+.compare .cmd { margin-top: 0; }
+.compare .pick { margin-top: 18px; }
+.release h2 { display: flex; align-items: baseline; gap: 14px; font-size: clamp(22px, 2.6vw, 30px); margin-bottom: 14px; }
+.release h2 a { color: var(--ink-strong); text-decoration: none; }
+.release h2 time { font-family: var(--mono); font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
+.release h3 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent); margin: 18px 0 8px; }
+.release ul { margin: 0; padding-left: 20px; max-width: 820px; color: var(--muted); display: grid; gap: 6px; }
+.release li a { color: var(--ink); }
+.compare .release { padding-top: 48px; }
