@@ -1,6 +1,6 @@
 # pi-gpui
 
-`/gpui` for pi: continue the session you have open in the terminal in [Pi GPUI](https://github.com/bytesbay/pi-gpui), the native desktop app for pi on macOS and Linux, written in Rust with GPUI.
+`/gpui` for pi: move the session you have open in the terminal over to [Pi GPUI](https://pi-gpui.dev), a native desktop GUI for the pi coding agent on macOS and Linux, written in Rust with GPUI. The app's code is on [GitHub](https://github.com/bytesbay/pi-gpui).
 
 ![Pi GPUI](https://raw.githubusercontent.com/bytesbay/pi-gpui/main/docs/banner.png)
 

@@ -1,7 +1,7 @@
 {
   "name": "pi-gpui",
-  "version": "0.2.0",
-  "description": "/gpui: continue your terminal pi session in Pi GPUI, the native desktop app for pi on macOS and Linux (Rust + GPUI)",
+  "version": "0.2.1",
+  "description": "/gpui: move your terminal pi session into Pi GPUI, a native desktop GUI for the pi coding agent on macOS and Linux (Rust + GPUI)",
   "keywords": [
     "pi-package",
     "pi",
@@ -14,7 +14,7 @@
     "gui",
     "coding-agent"
   ],
-  "homepage": "https://github.com/bytesbay/pi-gpui#readme",
+  "homepage": "https://pi-gpui.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bytesbay/pi-gpui.git",
