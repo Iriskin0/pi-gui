@@ -19,6 +19,23 @@ fetch("https://api.github.com/repos/bytesbay/pi-gpui/releases/latest")
   })
   .catch(() => {});
 
+// GitHub stars next to the GitHub links, like 213 or 1.2k.
+fetch("https://api.github.com/repos/bytesbay/pi-gpui")
+  .then((response) => (response.ok ? response.json() : Promise.reject()))
+  .then((repo) => {
+    const n = repo.stargazers_count;
+    if (typeof n !== "number") return;
+    const text = n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "")}k` : String(n);
+    document.querySelectorAll("[data-stars]").forEach((el) => {
+      const badge = document.createElement("span");
+      badge.className = "stars";
+      badge.textContent = `★ ${text}`;
+      badge.setAttribute("aria-label", `${n} stars`);
+      el.append(badge);
+    });
+  })
+  .catch(() => {});
+
 // On Linux the install command is the main button, not the Mac download.
 if (/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)) {
   document.querySelectorAll("[data-os]").forEach((el) => {
