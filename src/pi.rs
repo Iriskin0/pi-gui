@@ -21,7 +21,17 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// installer with the user's node). Looking it up can need a login shell, so
 /// `check_installation` does that in the background and spawning pi only
 /// reads the answer.
-static NODE_DIRECTORY: RwLock<Option<PathBuf>> = RwLock::new(None);
+static NODE_DIRECTORY: RwLock<Option<NodeDirectory>> = RwLock::new(None);
+
+/// The directory of the `node` pi should run with, and where it goes in the
+/// child's PATH.
+#[derive(Clone, Debug, PartialEq)]
+struct NodeDirectory {
+    directory: PathBuf,
+    /// The inherited PATH entry whose other `node` would win; ours goes right
+    /// before it. `None`: no other node is ahead of ours.
+    before: Option<PathBuf>,
+}
 
 /// Field order makes the derived ordering compare major, then minor, then patch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -250,21 +260,41 @@ fn remember_node_directory(executable: &Path) {
     let beside_pi = executable
         .parent()
         .is_some_and(|directory| directory.join("node").is_file());
-    let directory = if beside_pi {
+    let node_directory = if beside_pi {
         None
     } else {
+        // The node a terminal would use: the login shell's choice (mise, fnm
+        // and others set it up in shell rc files), else the inherited PATH.
+        let on_path = find_on_path("node");
         find_in_login_shell("node")
-            .or_else(|| find_on_path("node"))
-            .and_then(|node| node.parent().map(Path::to_path_buf))
+            .or_else(|| on_path.clone())
+            .and_then(|node| {
+                Some(NodeDirectory {
+                    directory: node.parent()?.to_path_buf(),
+                    before: on_path
+                        .filter(|other| !same_file(other, &node))
+                        .and_then(|other| other.parent().map(Path::to_path_buf)),
+                })
+            })
     };
     if let Ok(mut remembered) = NODE_DIRECTORY.write() {
-        *remembered = directory;
+        *remembered = node_directory;
     }
 }
 
+/// Whether two paths are the same file, through symlinks too.
+fn same_file(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (left.canonicalize(), right.canonicalize()),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
 /// pi is usually a `#!/usr/bin/env node` script, so the child needs `node` on
-/// PATH: the executable's directory comes first (nvm puts `node` there), and
-/// the node selected by the login shell comes before the inherited PATH. Does not block.
+/// PATH: the executable's directory comes first (nvm puts `node` there), then
+/// the inherited PATH with the remembered node's directory (see
+/// `child_path`). Does not block.
 pub fn path_with_executable_dir(executable: &Path) -> OsString {
     let node_directory = NODE_DIRECTORY
         .read()
@@ -273,28 +303,54 @@ pub fn path_with_executable_dir(executable: &Path) -> OsString {
     child_path(
         executable,
         std::env::var_os("PATH").as_deref(),
-        node_directory.as_deref(),
+        node_directory.as_ref(),
     )
 }
 
+/// The node directory moves as little as it can, so the other tools on the
+/// PATH (the agent's shell commands use it too) keep their order: right
+/// before the entry whose node it must beat, or at the end when it only
+/// fills a gap.
 fn child_path(
     executable: &Path,
     inherited: Option<&OsStr>,
-    node_directory: Option<&Path>,
+    node: Option<&NodeDirectory>,
 ) -> OsString {
     let mut directories: Vec<PathBuf> = executable
         .parent()
         .map(|directory| vec![directory.to_path_buf()])
         .unwrap_or_default();
-    if let Some(directory) = node_directory
-        && Some(directory) != executable.parent()
-    {
-        directories.push(directory.to_path_buf());
-    }
-    if let Some(path) = inherited {
-        directories.extend(
-            std::env::split_paths(path).filter(|dir| Some(dir.as_path()) != node_directory),
-        );
+    let inherited = inherited.map(std::env::split_paths).into_iter().flatten();
+    match node {
+        Some(NodeDirectory {
+            directory,
+            before: Some(before),
+        }) => {
+            let mut placed = false;
+            for entry in inherited {
+                if !placed && entry == *before {
+                    directories.push(directory.clone());
+                    placed = true;
+                }
+                // Its old place further down would be a duplicate.
+                if entry != *directory {
+                    directories.push(entry);
+                }
+            }
+            if !placed {
+                directories.push(directory.clone());
+            }
+        }
+        Some(NodeDirectory {
+            directory,
+            before: None,
+        }) => {
+            directories.extend(inherited);
+            if !directories.contains(directory) {
+                directories.push(directory.clone());
+            }
+        }
+        None => directories.extend(inherited),
     }
     std::env::join_paths(directories).unwrap_or_default()
 }
@@ -488,24 +544,58 @@ mod tests {
         assert_eq!(Version::find_in("no version"), None);
     }
 
-    #[test]
-    fn node_directory_goes_before_the_inherited_path() {
-        let path = child_path(
-            Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/usr/bin:/bin")),
-            Some(Path::new("/mise/node/bin")),
-        );
-        assert_eq!(path, OsString::from("/pi/bin:/mise/node/bin:/usr/bin:/bin"));
+    fn node(directory: &str, before: Option<&str>) -> NodeDirectory {
+        NodeDirectory {
+            directory: PathBuf::from(directory),
+            before: before.map(PathBuf::from),
+        }
     }
 
     #[test]
-    fn node_directory_already_on_the_path_moves_forward_once() {
+    fn node_directory_goes_before_the_node_it_must_beat() {
+        // Finder's PATH has Homebrew's node; the shell picked mise's.
+        let path = child_path(
+            Path::new("/pi/bin/pi"),
+            Some(OsStr::new("/pyenv/shims:/opt/homebrew/bin:/usr/bin")),
+            Some(&node("/mise/node/bin", Some("/opt/homebrew/bin"))),
+        );
+        assert_eq!(
+            path,
+            OsString::from("/pi/bin:/pyenv/shims:/mise/node/bin:/opt/homebrew/bin:/usr/bin")
+        );
+    }
+
+    #[test]
+    fn node_directory_behind_another_node_moves_before_it() {
+        let path = child_path(
+            Path::new("/pi/bin/pi"),
+            Some(OsStr::new("/opt/homebrew/bin:/usr/local/bin:/usr/bin")),
+            Some(&node("/usr/local/bin", Some("/opt/homebrew/bin"))),
+        );
+        assert_eq!(
+            path,
+            OsString::from("/pi/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin")
+        );
+    }
+
+    #[test]
+    fn node_directory_fills_a_gap_at_the_end() {
+        let path = child_path(
+            Path::new("/pi/bin/pi"),
+            Some(OsStr::new("/usr/bin:/bin")),
+            Some(&node("/mise/node/bin", None)),
+        );
+        assert_eq!(path, OsString::from("/pi/bin:/usr/bin:/bin:/mise/node/bin"));
+    }
+
+    #[test]
+    fn node_directory_that_already_wins_keeps_its_place() {
         let path = child_path(
             Path::new("/pi/bin/pi"),
             Some(OsStr::new("/pyenv/shims:/usr/bin")),
-            Some(Path::new("/usr/bin")),
+            Some(&node("/usr/bin", None)),
         );
-        assert_eq!(path, OsString::from("/pi/bin:/usr/bin:/pyenv/shims"));
+        assert_eq!(path, OsString::from("/pi/bin:/pyenv/shims:/usr/bin"));
     }
 
     #[test]
