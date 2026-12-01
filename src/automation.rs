@@ -107,6 +107,22 @@ async fn run(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<(
                 settle(window, cx).await?;
             }
         }
+        "scroll" => {
+            let mut numbers = rest.split_whitespace().map(str::parse::<f64>);
+            let (Some(Ok(x)), Some(Ok(y)), Some(Ok(dx)), Some(Ok(dy))) = (
+                numbers.next(),
+                numbers.next(),
+                numbers.next(),
+                numbers.next(),
+            ) else {
+                return Err("expected `x y dx dy`".into());
+            };
+            let target =
+                update(window, cx, |window, _| native_window(window))?.ok_or("no native window")?;
+            // SAFETY: as in `settle`.
+            unsafe { send_scroll(target, x, y, dx, dy) };
+            settle(window, cx).await?;
+        }
         "wait" => {
             let milliseconds: u64 = rest.parse().map_err(|_| "wait needs milliseconds")?;
             cx.background_executor()
@@ -249,6 +265,42 @@ unsafe fn send_mouse(target: NativeWindow, event: MouseEvent, x: f64, y: f64) {
     }
 }
 
+/// Hands gpui's view a trackpad-like scroll by (`dx`, `dy`) points at (`x`,
+/// `y`) from the window's top left corner. AppKit has no constructor for
+/// scroll events, so this one is made from a Core Graphics event that is
+/// never posted.
+unsafe fn send_scroll(target: NativeWindow, x: f64, y: f64, dx: f64, dy: f64) {
+    unsafe {
+        let event = CGEventCreateScrollWheelEvent2(
+            std::ptr::null_mut(),
+            SCROLL_UNIT_PIXEL,
+            2,
+            dy.round() as i32,
+            dx.round() as i32,
+            0,
+        );
+        if event.is_null() {
+            return;
+        }
+        // The event has no window, so AppKit reports its place on the screen
+        // (counted from the bottom left corner) as the place in the window,
+        // and gpui subtracts that from the window's height.
+        let screen = CGDisplayBounds(CGMainDisplayID());
+        CGEventSetLocation(
+            event,
+            NSPoint {
+                x,
+                y: screen.height - (target.height - y),
+            },
+        );
+        let native: *mut Object = msg_send![class!(NSEvent), eventWithCGEvent: event];
+        if !native.is_null() {
+            let _: () = msg_send![target.view, scrollWheel: native];
+        }
+        CFRelease(event);
+    }
+}
+
 fn native_window(window: &Window) -> Option<NativeWindow> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
@@ -287,7 +339,25 @@ unsafe extern "C" {
         image_option: u32,
     ) -> *mut c_void;
     fn CGImageRelease(image: *mut c_void);
+    fn CGEventCreateScrollWheelEvent2(
+        source: *mut c_void,
+        units: u32,
+        wheel_count: u32,
+        wheel1: i32,
+        wheel2: i32,
+        wheel3: i32,
+    ) -> *mut c_void;
+    fn CGEventSetLocation(event: *mut c_void, location: NSPoint);
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayBounds(display: u32) -> CGRect;
 }
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: *mut c_void);
+}
+
+const SCROLL_UNIT_PIXEL: u32 = 0;
 
 const WINDOW_LIST_INCLUDING_WINDOW: u32 = 1 << 3;
 const IMAGE_BOUNDS_IGNORE_FRAMING: u32 = 1 << 0;
