@@ -84,7 +84,6 @@ const PICKER_REOPEN_GUARD: Duration = Duration::from_millis(250);
 /// the foreground thread long enough to delay input.
 const MAX_RECORDS_PER_UPDATE: usize = 256;
 const LIST_OVERDRAW: f32 = 600.;
-const CONTENT_MAX_WIDTH: f32 = 820.;
 /// Horizontal row padding; the fork button sits in the left one.
 const ROW_GUTTER: f32 = 28.;
 const ROW_GROUP: &str = "chat-row";
@@ -2865,7 +2864,10 @@ impl ChatView {
                 div()
                     .relative()
                     .w_full()
-                    .max_w(px(CONTENT_MAX_WIDTH))
+                    .when_some(
+                        crate::settings::Settings::get(cx).content_max_width,
+                        |this, width| this.max_w(px(width)),
+                    )
                     .child(content)
                     .when_some(sent_at, |this, at| {
                         // A small pill on the row's top edge, like a chat app's
@@ -3320,7 +3322,10 @@ impl ChatView {
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(CONTENT_MAX_WIDTH))
+                    .when_some(
+                        crate::settings::Settings::get(cx).content_max_width,
+                        |this, width| this.max_w(px(width)),
+                    )
                     .gap(px(6.))
                     .child(activity_line)
                     .child(

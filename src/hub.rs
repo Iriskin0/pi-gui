@@ -72,6 +72,8 @@ pub struct SelectSession {
 const KEY_CONTEXT: &str = "Hub";
 const RENAME_CONTEXT: &str = "SessionRename";
 const SETTINGS_FIELD_CONTEXT: &str = "SettingsField";
+/// The "Wide" choice of the chat width setting, in pixels.
+const WIDE_CONTENT_WIDTH: f32 = 1200.;
 /// Height of the strip of open session tabs above the chat.
 const TAB_BAR_HEIGHT: f32 = 34.;
 const SESSIONS_PER_WORKSPACE: usize = 20;
@@ -3566,48 +3568,80 @@ impl HubView {
             )
         };
 
-        let theme_options = [
-            (settings::THEME_SYSTEM, "System"),
-            (settings::THEME_LIGHT, "Ayu Light"),
-            (settings::THEME_DARK, "Ayu Dark"),
-        ];
         // A segmented control, as in Zed's settings.
-        let theme_control = h_flex()
-            .p(px(2.))
-            .gap(px(2.))
-            .rounded(px(7.))
-            .border_1()
-            .border_color(colors.border_variant)
-            .bg(colors.element_background)
-            .children(theme_options.into_iter().map(|(value, label)| {
-                let selected = current.theme == value;
-                div()
-                    .id(ElementId::Name(format!("theme-{value}").into()))
-                    .h(px(24.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(5.))
-                    .border_1()
-                    .cursor_pointer()
-                    .when(selected, |this| {
-                        this.bg(colors.elevated_surface_background)
-                            .border_color(colors.border)
-                    })
-                    .when(!selected, |this| {
-                        this.border_color(gpui::transparent_black())
-                            .hover(|style| style.bg(colors.ghost_element_hover))
-                    })
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        settings::set(cx, "theme", json!(value));
-                    }))
-                    .child(Label::new(label).size(LabelSize::Small).color(if selected {
-                        Color::Default
-                    } else {
-                        Color::Muted
-                    }))
-            }))
-            .into_any_element();
+        let segmented = |key: &'static str,
+                         options: Vec<(Value, &'static str, bool)>,
+                         cx: &mut Context<Self>| {
+            h_flex()
+                .p(px(2.))
+                .gap(px(2.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(colors.border_variant)
+                .bg(colors.element_background)
+                .children(options.into_iter().map(|(value, label, selected)| {
+                    div()
+                        .id(ElementId::Name(format!("{key}-{label}").into()))
+                        .h(px(24.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(5.))
+                        .border_1()
+                        .cursor_pointer()
+                        .when(selected, |this| {
+                            this.bg(colors.elevated_surface_background)
+                                .border_color(colors.border)
+                        })
+                        .when(!selected, |this| {
+                            this.border_color(gpui::transparent_black())
+                                .hover(|style| style.bg(colors.ghost_element_hover))
+                        })
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            settings::set(cx, key, value.clone());
+                        }))
+                        .child(Label::new(label).size(LabelSize::Small).color(if selected {
+                            Color::Default
+                        } else {
+                            Color::Muted
+                        }))
+                }))
+                .into_any_element()
+        };
+        let theme_control = segmented(
+            "theme",
+            [
+                (settings::THEME_SYSTEM, "System"),
+                (settings::THEME_LIGHT, "Ayu Light"),
+                (settings::THEME_DARK, "Ayu Dark"),
+            ]
+            .into_iter()
+            .map(|(value, label)| (json!(value), label, current.theme == value))
+            .collect(),
+            cx,
+        );
+        // A width typed into the file that is none of these selects nothing.
+        let width_control = segmented(
+            "content_max_width",
+            vec![
+                (
+                    json!(settings::DEFAULT_CONTENT_WIDTH),
+                    "Standard",
+                    current.content_max_width == Some(settings::DEFAULT_CONTENT_WIDTH),
+                ),
+                (
+                    json!(WIDE_CONTENT_WIDTH),
+                    "Wide",
+                    current.content_max_width == Some(WIDE_CONTENT_WIDTH),
+                ),
+                (
+                    json!(settings::CONTENT_WIDTH_FULL),
+                    "Full",
+                    current.content_max_width.is_none(),
+                ),
+            ],
+            cx,
+        );
 
         let user_themes = cx.global::<settings::UserThemes>();
         let themes_directory = user_themes.directory.clone();
@@ -3876,6 +3910,17 @@ impl HubView {
                         custom_control,
                     ))
                     .children(theme_banner)
+                    .child(row(
+                        "Chat width".into(),
+                        match current.content_max_width {
+                            Some(width) => format!(
+                                "Messages and the message field are at most {width} px wide. Another width can be set in settings.json."
+                            ),
+                            None => "Messages and the message field use the whole width of the window.".to_string(),
+                        }
+                        .into(),
+                        width_control,
+                    ))
                     .child(group("Fonts".into()))
                     .child(row(
                         "Interface font".into(),

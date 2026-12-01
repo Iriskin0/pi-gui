@@ -104,6 +104,7 @@ On Linux `⌘` is `Ctrl` and `⌥` is `Alt`, with one exception: compact is `Ctr
   "theme": "system",              // or "Ayu Dark", "Ayu Light", or one of your themes
   "ui_font_family": ".SystemUIFont",
   "agent_font_size": 14,          // messages and answers
+  "content_max_width": 820,       // widest the chat column gets, in pixels, or "full"
   "buffer_font_family": "JetBrains Mono NL",  // code; bundled with the app
   "buffer_font_size": 12,
 }

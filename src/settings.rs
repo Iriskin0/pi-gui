@@ -21,6 +21,10 @@ const DEFAULT_BUFFER_FONT: &str = "JetBrains Mono NL";
 /// Ships with macOS; used when the configured code font is missing.
 const FALLBACK_BUFFER_FONT: &str = "Menlo";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// `content_max_width` when it is not set.
+pub const DEFAULT_CONTENT_WIDTH: f32 = 820.;
+/// The value of `content_max_width` that removes the limit.
+pub const CONTENT_WIDTH_FULL: &str = "full";
 
 const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
 //
@@ -39,6 +43,10 @@ const DEFAULT_FILE: &str = r#"// Pi GPUI settings.
   // Text size of messages and answers, in pixels.
   "agent_font_size": 14,
 
+  // Widest the messages and the message field get, in pixels, or "full" to
+  // use the whole width of the window.
+  "content_max_width": 820,
+
   // Font and size of code blocks, tool output and inline code. JetBrains
   // Mono NL comes with the app; another font that is not installed falls
   // back to Menlo.
@@ -52,6 +60,8 @@ pub struct Settings {
     pub theme: String,
     pub ui_font_family: SharedString,
     pub agent_font_size: f32,
+    /// Widest the transcript column gets; `None` is the whole window.
+    pub content_max_width: Option<f32>,
     pub buffer_font_family: SharedString,
     pub buffer_font_size: f32,
     /// Plugin settings: top-level `"<plugin id>.<key>"` values, checked
@@ -65,6 +75,7 @@ impl Default for Settings {
             theme: THEME_SYSTEM.to_string(),
             ui_font_family: ".SystemUIFont".into(),
             agent_font_size: 14.,
+            content_max_width: Some(DEFAULT_CONTENT_WIDTH),
             buffer_font_family: DEFAULT_BUFFER_FONT.into(),
             buffer_font_size: 12.,
             plugin_values: serde_json::Map::new(),
@@ -105,6 +116,15 @@ impl Settings {
                 .map_or(defaults.theme, str::to_string),
             ui_font_family: text("ui_font_family", defaults.ui_font_family),
             agent_font_size: size("agent_font_size", defaults.agent_font_size),
+            content_max_width: match &value["content_max_width"] {
+                Value::String(text) if text.trim().eq_ignore_ascii_case(CONTENT_WIDTH_FULL) => None,
+                // Narrower than this the composer's controls no longer fit.
+                Value::Number(width) => width
+                    .as_f64()
+                    .map(|width| (width as f32).clamp(400., 10_000.))
+                    .or(defaults.content_max_width),
+                _ => defaults.content_max_width,
+            },
             buffer_font_family: text("buffer_font_family", defaults.buffer_font_family),
             buffer_font_size: size("buffer_font_size", defaults.buffer_font_size),
             plugin_values: value
@@ -591,6 +611,19 @@ mod tests {
         assert_eq!(settings.agent_font_size, 16.);
         assert_eq!(settings.buffer_font_size, 12.);
         assert!(parse("{ broken").is_err());
+    }
+
+    #[test]
+    fn content_width_is_pixels_or_full() {
+        let width = |text: &str| parse(text).unwrap().content_max_width;
+        assert_eq!(width("{}"), Some(DEFAULT_CONTENT_WIDTH));
+        assert_eq!(width(r#"{ "content_max_width": 1200 }"#), Some(1200.));
+        assert_eq!(width(r#"{ "content_max_width": "full" }"#), None);
+        assert_eq!(width(r#"{ "content_max_width": 10 }"#), Some(400.));
+        assert_eq!(
+            width(r#"{ "content_max_width": "wide" }"#),
+            Some(DEFAULT_CONTENT_WIDTH)
+        );
     }
 
     #[test]
