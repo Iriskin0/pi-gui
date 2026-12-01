@@ -114,6 +114,8 @@ pub struct SelectableText {
     font_family: Option<SharedString>,
     /// Lay out on one line per hard line break and report the natural width.
     no_wrap: bool,
+    /// Wrap only text whose shaped lines are wider than the element.
+    wrap_when_wider: bool,
     spans: Rc<[(Range<usize>, SpanStyle)]>,
 }
 
@@ -136,6 +138,7 @@ impl SelectableText {
             monospace: false,
             font_family: None,
             no_wrap: false,
+            wrap_when_wider: false,
             spans: Rc::from([]),
         }
     }
@@ -147,6 +150,14 @@ impl SelectableText {
 
     pub fn no_wrap(mut self) -> Self {
         self.no_wrap = true;
+        self
+    }
+
+    /// For an element sized to its text (a table cell): gpui wraps by adding
+    /// up single characters, which can come out a little wider than the
+    /// shaped line and would wrap text that fits exactly.
+    pub fn wrap_when_wider(mut self) -> Self {
+        self.wrap_when_wider = true;
         self
     }
 
@@ -281,14 +292,61 @@ impl SelectableText {
         (runs, font_size, line_height)
     }
 
+    /// Width of the text on one line per hard line break, with its styles.
+    pub fn natural_width(&self, window: &mut Window, cx: &App) -> Pixels {
+        let (runs, font_size, line_height) = self.text_params(window, cx);
+        window
+            .text_system()
+            .shape_text(self.text.clone(), font_size, &runs, None, None)
+            .map(|lines| {
+                lines
+                    .iter()
+                    .map(|line| line.size(line_height).width)
+                    .fold(px(0.), Pixels::max)
+            })
+            .unwrap_or_default()
+    }
+
     fn shape(&self, width: Option<Pixels>, window: &mut Window, cx: &App) -> Option<TextLayout> {
         let (runs, font_size, line_height) = self.text_params(window, cx);
-        let lines = window
-            .text_system()
-            .shape_text(self.text.clone(), font_size, &runs, width, None)
-            .ok()?;
-        Some(TextLayout::new(lines.into_vec(), line_height))
+        let lines = shape_lines(
+            &self.text,
+            font_size,
+            &runs,
+            width,
+            self.wrap_when_wider,
+            window,
+        );
+        Some(TextLayout::new(lines?, line_height))
     }
+}
+
+/// Shapes `text` wrapped at `width`. With `wrap_when_wider`, text whose
+/// shaped lines fit the width stays unwrapped.
+fn shape_lines(
+    text: &SharedString,
+    font_size: Pixels,
+    runs: &[TextRun],
+    width: Option<Pixels>,
+    wrap_when_wider: bool,
+    window: &mut Window,
+) -> Option<Vec<gpui::WrappedLine>> {
+    let text_system = window.text_system();
+    if wrap_when_wider && let Some(width) = width {
+        let unwrapped = text_system
+            .shape_text(text.clone(), font_size, runs, None, None)
+            .ok()?;
+        if unwrapped
+            .iter()
+            .all(|line| line.unwrapped_layout.width <= width + px(0.5))
+        {
+            return Some(unwrapped.into_vec());
+        }
+    }
+    text_system
+        .shape_text(text.clone(), font_size, runs, width, None)
+        .ok()
+        .map(|lines| lines.into_vec())
 }
 
 impl IntoElement for SelectableText {
@@ -327,6 +385,7 @@ impl Element for SelectableText {
         let (runs, font_size, line_height) = self.text_params(window, cx);
         let text = self.text.clone();
         let no_wrap = self.no_wrap;
+        let wrap_when_wider = self.wrap_when_wider;
         let mut style = Style::default();
         if no_wrap {
             // Natural width; a scrolling parent shows what does not fit.
@@ -344,9 +403,7 @@ impl Element for SelectableText {
                         _ => None,
                     })
                 };
-                let lines = window
-                    .text_system()
-                    .shape_text(text.clone(), font_size, &runs, width, None)
+                let lines = shape_lines(&text, font_size, &runs, width, wrap_when_wider, window)
                     .unwrap_or_default();
                 let height = lines
                     .iter()

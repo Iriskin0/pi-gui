@@ -6,8 +6,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, Entity, FontWeight, Hsla, Pixels, SharedString,
-    TextRun, Window, div, px,
+    AnyElement, App, Bounds, ClipboardItem, Element, ElementId, Entity, FontWeight,
+    GlobalElementId, Hsla, LayoutId, Pixels, ScrollHandle, SharedString, TextRun, Window, div, px,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -571,8 +571,10 @@ impl Renderer<'_> {
             .into_any_element()
     }
 
-    /// Zed's markdown table: columns as wide as their content, 1.5 px outer
-    /// border, title bar colored header, striped rows, horizontal scrolling.
+    /// Zed's markdown table (1 px borders, title bar colored header, striped
+    /// rows) with a browser's column widths: columns are as wide as their
+    /// content while the table fits, and wrap their text when it does not.
+    /// Only a table whose columns cannot get any narrower scrolls sideways.
     fn table(
         &self,
         key: &str,
@@ -583,24 +585,63 @@ impl Renderer<'_> {
     ) -> AnyElement {
         let colors = &self.cx.theme().colors;
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-        let mut widths = vec![px(0.); columns];
+        let cell_text = |row_index: usize, column: usize, cell: &Inline| {
+            self.text(format!("{key}.{row_index}.{column}"), cell)
+                .wrap_when_wider()
+                .when(header && row_index == 0, |this| {
+                    this.weight(FontWeight::SEMIBOLD)
+                })
+        };
+        // Per column: the width of its widest cell, and its longest word.
+        let mut natural = vec![px(0.); columns];
+        let mut longest_word = vec![""; columns];
         for (row_index, row) in rows.iter().enumerate() {
-            let weight = if header && row_index == 0 {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            };
             for (column, cell) in row.iter().enumerate() {
-                widths[column] =
-                    widths[column].max(text_width(&cell.text, weight, self.body, window));
+                natural[column] = natural[column]
+                    .max(cell_text(row_index, column, cell).natural_width(window, self.cx));
+                for word in cell.text.split_whitespace() {
+                    if word.len() > longest_word[column].len() {
+                        longest_word[column] = word;
+                    }
+                }
             }
         }
+        // Padding and the left border, plus a pixel so that rounding never
+        // wraps a cell that fits.
+        let chrome = px(CELL_PADDING * 2. + 1. + 1.);
+        let widths: Vec<(Pixels, Pixels)> = (0..columns)
+            .map(|column| {
+                // In the wider of the two fonts a cell can use.
+                let word =
+                    text_width(longest_word[column], None, self.body, window).max(text_width(
+                        longest_word[column],
+                        Some(&self.code_font),
+                        self.body,
+                        window,
+                    ));
+                let natural = natural[column].ceil();
+                (
+                    natural + chrome,
+                    narrowest_column(natural, word, self.body) + chrome,
+                )
+            })
+            .collect();
+        // The table's own width and its lower limit, borders included. They
+        // are set rather than left to the layout, which would take the widest
+        // single row for the table's width instead of the sum of the columns.
+        let (table_width, narrowest_table) = widths
+            .iter()
+            .fold((px(2.), px(2.)), |(width, limit), (natural, narrowest)| {
+                (width + *natural, limit + *narrowest)
+            });
         let border = colors.border;
         let header_background = colors.title_bar_background;
         let stripe = colors.panel_background;
 
         let table = v_flex()
-            .flex_none()
+            .w(table_width)
+            .flex_shrink()
+            .min_w(narrowest_table)
             .border_1()
             .border_color(border)
             .rounded(px(2.))
@@ -622,35 +663,162 @@ impl Renderer<'_> {
                     .when(row_index > 0, |this| this.border_t_1().border_color(border))
                     .children((0..columns).map(|column| {
                         let cell = row.get(column).cloned().unwrap_or_default();
+                        let (natural, narrowest) = widths[column];
+                        // Every row shrinks its cells by the same rule, so
+                        // the columns line up without measuring the table.
                         div()
-                            .w(widths[column] + px(8. + 2.))
-                            .flex_none()
-                            .px(px(4.))
+                            .flex_basis(natural)
+                            .flex_shrink()
+                            .min_w(narrowest)
+                            .px(px(CELL_PADDING))
                             .py(px(2.))
                             .when(column > 0, |this| this.border_l_1().border_color(border))
-                            .child(
-                                self.text(format!("{key}.{row_index}.{column}"), &cell)
-                                    .no_wrap()
-                                    .when(is_header, |this| this.weight(FontWeight::SEMIBOLD)),
-                            )
+                            .child(cell_text(row_index, column, &cell))
                     }))
             }));
 
-        let mut scroller = div()
-            .id(ElementId::Name(format!("{key}:table").into()))
-            .flex()
-            .overflow_x_scroll()
+        div()
             .mb(if edges.last { px(0.) } else { px(8.) })
-            .child(table);
-        scroller.style().restrict_scroll_to_axis = Some(true);
-        scroller.into_any_element()
+            .child(HorizontalScroll::new(
+                ElementId::Name(format!("{key}:table").into()),
+                table,
+                colors.text.opacity(0.3),
+            ))
+            .into_any_element()
     }
 }
 
-/// Unwrapped width of the widest line of `text` in the body font.
-fn text_width(text: &str, weight: FontWeight, size: f32, window: &mut Window) -> Pixels {
+const CELL_PADDING: f32 = 4.;
+
+/// How narrow a table column may get before the table scrolls instead: its
+/// longest word still fits, within limits that keep a column readable and a
+/// long path or URL from holding the whole table wide.
+fn narrowest_column(natural: Pixels, longest_word: Pixels, font_size: f32) -> Pixels {
+    let floor = px(font_size * 5.);
+    let cap = px(font_size * 16.);
+    natural.min(longest_word.min(cap).max(floor))
+}
+
+/// A box that scrolls its content sideways and shows a thumb under it while
+/// the content is wider than the box, so cut-off content is never a guess.
+struct HorizontalScroll {
+    id: ElementId,
+    content: Option<AnyElement>,
+    thumb: Hsla,
+}
+
+impl HorizontalScroll {
+    fn new(id: ElementId, content: impl IntoElement, thumb: Hsla) -> Self {
+        Self {
+            id,
+            content: Some(content.into_any_element()),
+            thumb,
+        }
+    }
+}
+
+impl IntoElement for HorizontalScroll {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for HorizontalScroll {
+    type RequestLayoutState = (AnyElement, ScrollHandle);
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let handle = match id {
+            Some(id) => window.with_element_state::<ScrollHandle, _>(id, |handle, _| {
+                let handle = handle.unwrap_or_default();
+                (handle.clone(), handle)
+            }),
+            None => ScrollHandle::new(),
+        };
+        let mut scroller = div()
+            .id("scroller")
+            .flex()
+            .overflow_x_scroll()
+            .track_scroll(&handle)
+            .children(self.content.take());
+        // Vertical wheel scrolling must keep moving the transcript.
+        scroller.style().restrict_scroll_to_axis = Some(true);
+        let mut scroller = scroller.into_any_element();
+        let layout_id = scroller.request_layout(window, cx);
+        (layout_id, (scroller, handle))
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        (scroller, _): &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        scroller.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (scroller, handle): &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        scroller.paint(window, cx);
+        let hidden = handle.max_offset().width;
+        if hidden < px(1.) {
+            return;
+        }
+        // In the gap under the box, which every caller leaves.
+        let visible = bounds.size.width;
+        let thumb = (visible * (visible / (visible + hidden))).max(px(24.));
+        let progress = (-handle.offset().x / hidden).clamp(0., 1.);
+        window.paint_quad(
+            gpui::fill(
+                Bounds::new(
+                    gpui::point(
+                        bounds.left() + (visible - thumb) * progress,
+                        bounds.bottom() + px(2.),
+                    ),
+                    gpui::size(thumb, px(3.)),
+                ),
+                self.thumb,
+            )
+            .corner_radii(px(1.5)),
+        );
+    }
+}
+
+/// Unwrapped width of the widest line of `text` in semibold, in the body
+/// font or in `family`.
+fn text_width(text: &str, family: Option<&SharedString>, size: f32, window: &mut Window) -> Pixels {
     let mut font = window.text_style().font();
-    font.weight = weight;
+    font.weight = FontWeight::SEMIBOLD;
+    if let Some(family) = family {
+        font.family = family.clone();
+    }
     text.split('\n')
         .map(|line| {
             let run = TextRun {
@@ -731,6 +899,17 @@ mod tests {
         };
         assert!(header);
         assert_eq!(rows[1][1].text, "2");
+    }
+
+    #[test]
+    fn table_columns_keep_their_longest_word_within_limits() {
+        // Short content is never squeezed.
+        assert_eq!(narrowest_column(px(40.), px(40.), 14.), px(40.));
+        // A sentence may wrap down to its longest word, but not below 5 em.
+        assert_eq!(narrowest_column(px(900.), px(120.), 14.), px(120.));
+        assert_eq!(narrowest_column(px(900.), px(20.), 14.), px(70.));
+        // A long URL does not hold its column wide.
+        assert_eq!(narrowest_column(px(900.), px(600.), 14.), px(224.));
     }
 
     #[test]
