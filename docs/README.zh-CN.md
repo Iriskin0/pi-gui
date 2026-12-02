@@ -89,6 +89,10 @@ pi install npm:pi-gpui
 
 开发、签名和兼容性说明见[英文 README](../README.md)。
 
+## 相关项目
+
+[RELATED_PROJECTS.md](RELATED_PROJECTS.md)
+
 ## 许可证
 
 MIT

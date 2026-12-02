@@ -190,6 +190,10 @@ Docs: [principles](docs/APP_PRINCIPLES.md), [GPUI practices](docs/GPUI_STYLE_GUI
 
 The app bundles [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL Open Font License 1.1, `assets/fonts/OFL.txt`).
 
+## Related projects
+
+[docs/RELATED_PROJECTS.md](docs/RELATED_PROJECTS.md)
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
