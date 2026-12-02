@@ -30,6 +30,10 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # Writes THIRD_PARTY_LICENSES.txt into the build (script/third-party-licenses.sh).
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --features cli --version 0.9.3
+
       # The Developer ID certificate goes into a throwaway keychain that only
       # this job uses. Secrets are set in the repository settings; see
       # "Signing" in README.md.
@@ -113,6 +117,10 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+      # Writes THIRD_PARTY_LICENSES.txt into the build (script/third-party-licenses.sh).
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --features cli --version 0.9.3
 
       - name: Build the tarball
         run: script/bundle-linux.sh

@@ -57,6 +57,12 @@ fn main() {
         println!("{}", pi::compatibility_json());
         return;
     }
+    // Release tooling: licenses of the syntax definitions bundled for code
+    // highlighting, appended to THIRD_PARTY_LICENSES.txt.
+    if std::env::args().nth(1).as_deref() == Some("--syntax-licenses") {
+        print!("{}", two_face::acknowledgement::listing().to_md());
+        return;
+    }
     // Usage: pi-gpui [workspace | pi-gpui://link]. A workspace is added to
     // the sidebar and a new session is opened in it. Linux link handlers pass
     // the link as the argument (resources/pi-gpui.desktop).

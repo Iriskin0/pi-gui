@@ -20,6 +20,9 @@ sed "s/__VERSION__/$version/g" resources/Info.plist > "$app/Contents/Info.plist"
 cp resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 # The bundled JetBrains Mono font is distributed under this license.
 cp assets/fonts/OFL.txt "$app/Contents/Resources/JetBrainsMono-OFL.txt"
+cp LICENSE "$app/Contents/Resources/LICENSE"
+script/third-party-licenses.sh target/release/pi-gpui \
+    "$app/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 # With SIGN_IDENTITY (a "Developer ID Application: ..." certificate in the
 # keychain) the app is signed for distribution: hardened runtime and a secure
 # timestamp, as notarization requires. Without it, an ad-hoc signature is

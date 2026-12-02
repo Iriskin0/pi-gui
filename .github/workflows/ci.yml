@@ -32,6 +32,9 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --features cli --version 0.9.3
+
       - name: Build the tarball
         run: script/bundle-linux.sh
 

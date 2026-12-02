@@ -27,6 +27,8 @@ fi
 cp LICENSE "$app/share/pi-gpui/LICENSE"
 # The bundled JetBrains Mono font is distributed under this license.
 cp assets/fonts/OFL.txt "$app/share/pi-gpui/JetBrainsMono-OFL.txt"
+script/third-party-licenses.sh "$target/pi-gpui" \
+    "$app/share/pi-gpui/THIRD_PARTY_LICENSES.txt"
 asset="$target/pi-gpui-$version-linux-$arch.tar.gz"
 tar -czf "$asset" -C "$target" pi-gpui.app
 echo "$asset"
