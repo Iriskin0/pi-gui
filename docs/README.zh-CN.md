@@ -14,13 +14,13 @@
 
 ## 安装
 
-**macOS**（Apple 芯片，macOS 13 或更高版本）
+**macOS**（Apple 芯片和 Intel，macOS 13 或更高版本；Intel 版是新的，还没有在真实的 Intel Mac 上运行过）
 
 ```sh
 brew install --cask bytesbay/tap/pi-gpui
 ```
 
-也可以从 [Releases](https://github.com/bytesbay/pi-gpui/releases) 下载 `Pi-GPUI-*.zip`，把应用拖进「应用程序」。安装包经过 Apple 签名和公证。
+也可以从 [Releases](https://github.com/bytesbay/pi-gpui/releases) 下载 `Pi-GPUI-*-aarch64.zip`（Apple 芯片）或 `Pi-GPUI-*-x86_64.zip`（Intel），把应用拖进「应用程序」。安装包经过 Apple 签名和公证。
 
 **Linux**（x86_64 和 arm64，测试版）
 

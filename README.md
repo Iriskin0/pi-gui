@@ -4,7 +4,7 @@ A native GUI for the [pi](https://github.com/earendil-works/pi) coding agent, wr
 
 The app is 16 MB, its window is up in about 0.4 s, and it uses about 75 MB of memory at idle. Electron clients for pi take 0.5 to 1.1 s and 190 to 430 MB. Measured on an M1 Pro with no projects open, counting each app's own processes ([method and script](docs/BENCHMARKS.md)).
 
-[![macOS 13+, Apple silicon and Intel](https://img.shields.io/badge/macOS-13%2B%20Apple%20silicon%20%C2%B7%20Intel-111?logo=apple&logoColor=white)](#install)
+[![macOS 13+, Apple silicon and Intel](https://img.shields.io/badge/macOS-13%2B%20Apple%20silicon%20%C2%B7%20Intel%20(beta)-111?logo=apple&logoColor=white)](#install)
 [![Linux x86_64 and arm64](https://img.shields.io/badge/Linux-x86__64%20%C2%B7%20arm64%20(beta)-111?logo=linux&logoColor=white)](#install)
 [![MIT](https://img.shields.io/badge/license-MIT-111)](LICENSE)
 
@@ -23,6 +23,8 @@ brew install --cask bytesbay/tap/pi-gpui
 ```
 
 Or download `Pi-GPUI-*-aarch64.zip` (Apple silicon) or `Pi-GPUI-*-x86_64.zip` (Intel) from [Releases](https://github.com/bytesbay/pi-gpui/releases) and move the app to Applications. Releases are signed with a Developer ID certificate and notarized by Apple.
+
+The Intel build is new: it passes its tests on an Intel machine, but nobody has run the app on a real Intel Mac yet. If you have one, tell us how it goes in [#4](https://github.com/bytesbay/pi-gpui/issues/4).
 
 **Linux** (x86_64 and arm64, beta)
 
