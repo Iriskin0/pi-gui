@@ -38,7 +38,7 @@
   "description": "A native GUI for the pi coding agent, written in Rust with GPUI. Runs on macOS and Linux.",
   "license": "https://opensource.org/licenses/MIT",
   "applicationCategory": "DeveloperApplication",
-  "operatingSystem": "macOS 13 or newer (Apple silicon), Linux (x86_64, arm64)",
+  "operatingSystem": "macOS 13 or newer (Apple silicon, Intel), Linux (x86_64, arm64)",
   "url": "https://pi-gpui.dev/",
   "downloadUrl": "https://github.com/bytesbay/pi-gpui/releases/latest",
   "image": "https://pi-gpui.dev/img/og.jpg?v=2",
@@ -124,7 +124,7 @@
       "name": "Which systems does it run on?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Macs with Apple silicon on macOS 13 or newer, and Linux on x86_64 and arm64 (beta; X11 and Wayland, glibc 2.35 or newer, a Vulkan driver). The app updates itself from GitHub releases. Windows is not supported."
+        "text": "Macs on macOS 13 or newer, with Apple silicon or Intel (the Intel build is new and has not been tried on a real Intel Mac yet), and Linux on x86_64 and arm64 (beta; X11 and Wayland, glibc 2.35 or newer, a Vulkan driver). The app updates itself from GitHub releases. Windows is not supported."
       }
     },
     {
@@ -176,7 +176,7 @@
       <a class="btn btn-ghost" data-os="linux" href="#linux"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-linux"/></svg>Install on Linux</a>
       <a class="btn btn-ghost" data-stars href="https://github.com/bytesbay/pi-gpui" rel="noopener">Star on GitHub</a>
     </div>
-    <p class="hint mono">Needs <a href="https://github.com/earendil-works/pi" rel="noopener">pi</a> 1.4+ · macOS 13 on Apple silicon, or Linux on x86_64 and arm64 (beta) · free, MIT licensed</p>
+    <p class="hint mono">Needs <a href="https://github.com/earendil-works/pi" rel="noopener">pi</a> 1.4+ · macOS 13 on Apple silicon or <a data-download-intel href="https://github.com/bytesbay/pi-gpui/releases/latest">Intel</a> (beta), or Linux on x86_64 and arm64 (beta) · free, MIT licensed</p>
   </section>
 
   <section class="demo reveal" aria-label="Pi GPUI in use">
@@ -214,7 +214,7 @@
         <span class="mono tag">3</span>
         <h3>Open Pi GPUI</h3>
         <p>It finds pi on its own, nvm installs included, and lists your projects and sessions.</p>
-        <p class="os-label mono"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-apple"/></svg>macOS, or <a data-download href="https://github.com/bytesbay/pi-gpui/releases/latest">download the app</a></p>
+        <p class="os-label mono"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-apple"/></svg>macOS, or <a data-download href="https://github.com/bytesbay/pi-gpui/releases/latest">download the app</a> (<a data-download-intel href="https://github.com/bytesbay/pi-gpui/releases/latest">for an Intel Mac</a>)</p>
         <pre class="cmd mono"><span class="muted">$</span> brew install --cask bytesbay/tap/pi-gpui</pre>
         <p class="os-label mono" id="linux"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-linux"/></svg>Linux, x86_64 and arm64 (beta)</p>
         <pre class="cmd mono"><span class="muted">$</span> curl -fsSL https://pi-gpui.dev/install.sh | sh</pre>
@@ -380,7 +380,7 @@ models · tools · extensions · your files</pre>
     </details>
     <details>
       <summary>Which systems does it run on?</summary>
-      <p>macOS 13 or newer on Apple silicon. Mac releases are signed with a Developer ID certificate and notarized by Apple.</p>
+      <p>macOS 13 or newer, on Apple silicon and on Intel. Mac releases are signed with a Developer ID certificate and notarized by Apple. The <a data-download-intel href="https://github.com/bytesbay/pi-gpui/releases/latest">Intel build</a> is new: it passes its tests on an Intel machine, but nobody has run the app on a real Intel Mac yet, so <a href="https://github.com/bytesbay/pi-gpui/issues/4" rel="noopener">tell us</a> how it goes.</p>
       <p>Linux on x86_64 and arm64, on X11 and Wayland. It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver. The Linux app is in beta: so far it was tested on Ubuntu 24.04 in a VM, so <a href="https://github.com/bytesbay/pi-gpui/issues/5" rel="noopener">tell us</a> how it runs on your setup. Shortcuts use Ctrl where the Mac app uses ⌘.</p>
       <p>On both, new versions arrive through GitHub releases, and the app offers "Restart to update" when one is ready. Windows isn't supported.</p>
     </details>
@@ -413,6 +413,6 @@ models · tools · extensions · your files</pre>
   </span>
 </footer>
 
-<script src="/main.js?v=9" defer></script>
+<script src="/main.js?v=10" defer></script>
 </body>
 </html>

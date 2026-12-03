@@ -3,19 +3,29 @@
 
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// Latest release: version in the pill and a direct link to the zip.
+// Latest release: version in the pill and direct links to the Mac zips.
 fetch("https://api.github.com/repos/bytesbay/pi-gpui/releases/latest")
   .then((response) => (response.ok ? response.json() : Promise.reject()))
-  .then((release) => {
-    const asset = (release.assets || []).find((a) => a.name.endsWith(".zip"));
+  .then(async (release) => {
     document.querySelectorAll("[data-version]").forEach((el) => {
       el.textContent = `${release.tag_name} is out`;
     });
-    if (asset) {
-      document.querySelectorAll("[data-download]").forEach((el) => {
+    const zip = (arch) => (release.assets || []).find((a) => a.name.endsWith(`-${arch}.zip`));
+    const link = (selector, asset) => {
+      if (!asset) return;
+      document.querySelectorAll(selector).forEach((el) => {
         el.href = asset.browser_download_url;
       });
-    }
+    };
+    const intel = zip("x86_64");
+    link("[data-download-intel]", intel);
+    // Only Chromium says which CPU a Mac has; Safari and Firefox report
+    // "Intel" on every Mac, so Apple silicon is the default.
+    const cpu = await navigator.userAgentData
+      ?.getHighEntropyValues?.(["architecture"])
+      .catch(() => null);
+    const onIntelMac = cpu?.architecture === "x86" && navigator.userAgentData.platform === "macOS";
+    link("[data-download]", (onIntelMac && intel) || zip("aarch64"));
   })
   .catch(() => {});
 
