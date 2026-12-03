@@ -1,0 +1,52 @@
+# Builds and tests both macOS architectures on every change to the code, so a
+# release never finds out about an Intel or Apple silicon break. The zip is
+# kept as an artifact for trying a change before it is released.
+#
+# Separate from ci.yml so the macOS and Linux CI can evolve independently.
+name: CI macOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "assets/**", "extensions/**", "Cargo.*", "rust-toolchain.toml", "script/bundle.sh", "script/notarize.sh", "script/third-party-licenses.sh", "resources/**", ".github/workflows/ci-macos.yml"]
+  pull_request:
+    paths: ["src/**", "assets/**", "extensions/**", "Cargo.*", "rust-toolchain.toml", "script/bundle.sh", "script/notarize.sh", "script/third-party-licenses.sh", "resources/**", ".github/workflows/ci-macos.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is Apple silicon; macos-15-intel is the Intel image.
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --features cli --version 0.9.3
+
+      - name: Build the app bundle
+        run: script/bundle.sh
+
+      - name: Package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          arch=$(uname -m | sed 's/arm64/aarch64/')
+          asset="target/release/Pi-GPUI-$version-$arch.zip"
+          ditto -c -k --sequesterRsrc --keepParent "target/release/Pi GPUI.app" "$asset"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-gpui-macos-${{ runner.arch }}
+          path: target/release/Pi-GPUI-*-*.zip
+          retention-days: 14
