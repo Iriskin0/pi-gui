@@ -42,7 +42,8 @@ pub fn is_image(path: &Path) -> bool {
         })
 }
 
-/// A temporary symlink to `original`, keeping its file name.
+/// A temporary link to `original`, keeping its file name: a symlink where the
+/// system has them, a hard link (or a copy) on Windows.
 pub fn link_file(original: &Path) -> std::io::Result<PathBuf> {
     let name = original
         .file_name()
@@ -52,14 +53,26 @@ pub fn link_file(original: &Path) -> std::io::Result<PathBuf> {
         .join(unique_id());
     std::fs::create_dir_all(&directory)?;
     let link = directory.join(name);
+    #[cfg(unix)]
     std::os::unix::fs::symlink(original, &link)?;
+    #[cfg(not(unix))]
+    {
+        // A symlink needs a privilege the app does not have; a hard link is
+        // enough for pi to read the file, and works across the temp folder
+        // only when both are on one volume, which is when we copy instead.
+        if std::fs::hard_link(original, &link).is_err() {
+            std::fs::copy(original, &link)?;
+        }
+    }
     Ok(link)
 }
 
 /// Writes a clipboard image where pi's terminal UI writes it. TIFF and BMP
-/// (what macOS screenshots often put on the clipboard) become PNG, which
-/// every model and pi's `read` tool understand.
+/// (what screenshots often put on the clipboard) become PNG, which every model
+/// and pi's `read` tool understand.
 pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
+    use image::ImageFormat as Format;
+
     use gpui::ImageFormat;
     let extension = match image.format {
         ImageFormat::Png | ImageFormat::Tiff | ImageFormat::Bmp => "png",
@@ -71,22 +84,16 @@ pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
     let path = std::env::temp_dir().join(format!("pi-clipboard-{}.{extension}", unique_id()));
     match image.format {
         ImageFormat::Tiff | ImageFormat::Bmp => {
-            let source = path.with_extension(if image.format == ImageFormat::Tiff {
-                "tiff"
+            let format = if image.format == ImageFormat::Tiff {
+                Format::Tiff
             } else {
-                "bmp"
-            });
-            std::fs::write(&source, &image.bytes)?;
-            let converted = std::process::Command::new("sips")
-                .args(["-s", "format", "png"])
-                .arg(&source)
-                .arg("--out")
-                .arg(&path)
-                .output()?;
-            let _ = std::fs::remove_file(&source);
-            if !converted.status.success() {
-                return Err(std::io::Error::other("could not convert the image to PNG"));
-            }
+                Format::Bmp
+            };
+            let decoded = image::load_from_memory_with_format(&image.bytes, format)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            decoded
+                .save_with_format(&path, Format::Png)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
         }
         _ => std::fs::write(&path, &image.bytes)?,
     }
@@ -94,21 +101,19 @@ pub fn save_clipboard_image(image: &gpui::Image) -> std::io::Result<PathBuf> {
 }
 
 /// Absolute paths of existing image files mentioned in `text`, in order.
-/// Paths may contain spaces, so every `/` that starts a word is tried
-/// against every image extension that follows it.
+/// Paths may contain spaces, so every word that has a path separator is tried
+/// against every image extension that follows it: `/tmp/a.png` on macOS and
+/// Linux, `C:\Temp\a.png` on Windows.
 pub fn image_paths_in(text: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut search_from = 0;
-    while let Some(relative) = text[search_from..].find('/') {
-        let start = search_from + relative;
-        search_from = start + 1;
-        let starts_word = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|character| character.is_whitespace() || "\"'(`".contains(character));
-        if !starts_word {
-            continue;
-        }
+    while let Some(relative) = text[search_from..].find(['/', '\\']) {
+        let separator = search_from + relative;
+        // The path starts where the word the separator belongs to starts.
+        let start = text[..separator]
+            .rfind(|character: char| character.is_whitespace() || "\"'(`".contains(character))
+            .map_or(0, |index| index + 1);
+        search_from = separator + 1;
         let rest = &text[start..];
         let mut best = None;
         for (index, _) in rest.match_indices('.') {

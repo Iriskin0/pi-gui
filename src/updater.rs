@@ -255,32 +255,26 @@ impl AutoUpdater {
     /// A shell waits for this process to exit, runs `cleanup`, then launches
     /// the app; this process quits.
     fn relaunch_after_exit(&mut self, cleanup: String, cx: &mut Context<Self>) {
-        let launch = match &self.bundle {
-            Some(bundle) if cfg!(target_os = "macos") => format!("open {}", shell_quote(bundle)),
-            Some(bundle) => format!("exec {}", shell_quote(&bundle.join("bin/pi-gpui"))),
-            None => match std::env::current_exe() {
-                Ok(executable) => format!("exec {}", shell_quote(&executable)),
-                Err(error) => {
-                    self.manual_result = Some(UpdateStatus::Failed(format!(
-                        "could not find the app to relaunch: {error}"
-                    )));
-                    cx.notify();
-                    return;
-                }
-            },
+        let executable = std::env::current_exe().map_err(|error| {
+            self.manual_result = Some(UpdateStatus::Failed(format!(
+                "could not find the app to relaunch: {error}"
+            )));
+            cx.notify();
+        });
+        let Ok(executable) = executable else {
+            return;
         };
-        let script = format!(
-            "while kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {cleanup}{launch}",
-            pid = std::process::id(),
-        );
-        let spawned = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(script)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        if let Err(error) = spawned {
+        let launch = if cfg!(target_os = "windows") {
+            // `cmd` starts a quoted path as it is; there is no shell quoting to do.
+            format!("\"{}\"", executable.display())
+        } else {
+            match &self.bundle {
+                Some(bundle) if cfg!(target_os = "macos") => format!("open {}", shell_quote(bundle)),
+                Some(bundle) => format!("exec {}", shell_quote(&bundle.join("bin/pi-gpui"))),
+                None => format!("exec {}", shell_quote(&executable)),
+            }
+        };
+        if let Err(error) = spawn_relaunch(&launch, &cleanup) {
             self.status = UpdateStatus::Idle;
             self.manual_result = Some(UpdateStatus::Failed(format!(
                 "could not relaunch: {error}; open the app again"
@@ -290,6 +284,37 @@ impl AutoUpdater {
         }
         cx.quit();
     }
+}
+
+/// Starts `launch` once this process has exited, so the app can restart or be
+/// replaced by the staged update.
+#[cfg(not(target_os = "windows"))]
+fn spawn_relaunch(launch: &str, cleanup: &str) -> std::io::Result<std::process::Child> {
+    let script = format!(
+        "while kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {cleanup}{launch}",
+        pid = std::process::id(),
+    );
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+}
+
+/// Windows can neither wait for a pid from a shell script nor replace a running
+/// executable, so `cmd` waits, then starts the app again. Only the restart
+/// path uses this: a Windows build is never a bundle, so it never updates.
+#[cfg(target_os = "windows")]
+fn spawn_relaunch(launch: &str, _cleanup: &str) -> std::io::Result<std::process::Child> {
+    let script = format!("ping -n 3 127.0.0.1 >nul & start \"\" {launch}");
+    Command::new("cmd")
+        .args(["/C", &script])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
 }
 
 struct Release {

@@ -74,7 +74,7 @@ fn main() {
         .filter(|_| initial_link.is_none())
         .map(PathBuf::from)
         .map(|path| match path.canonicalize() {
-            Ok(path) if path.is_dir() => path,
+            Ok(path) if path.is_dir() => sessions::plain_path(&path),
             Ok(path) => {
                 eprintln!("pi-gpui: {} is not a directory", path.display());
                 std::process::exit(1);
@@ -123,8 +123,12 @@ fn main() {
             KeyBinding::new("alt-cmd-h", HideOthers, None),
         ]);
         cx.on_action(|_: &Hide, cx| cx.hide());
-        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        // Hiding the other apps is macOS-only: gpui has no equivalent elsewhere.
+        #[cfg(target_os = "macos")]
+        {
+            cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+            cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        }
         cx.on_action(|_: &About, cx| {
             cx.open_url("https://github.com/bytesbay/pi-gpui");
         });

@@ -217,12 +217,62 @@ pub fn find_executable(name: &str) -> Option<PathBuf> {
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|directory| directory.join(name))
-        .find(|candidate| candidate.is_file())
+    let names = file_names(name);
+    let inherited = std::env::var_os("PATH")?;
+    std::env::split_paths(&inherited)
+        .chain(extra_directories())
+        .find_map(|directory| {
+            names
+                .iter()
+                .map(|name| directory.join(name))
+                .find(|candidate| candidate.is_file())
+        })
+}
+
+/// The file names a program can have. On Windows npm installs `pi` as
+/// `pi.cmd` next to an extension-less shell script, and the native installer
+/// as `pi.exe`; `Command` needs the name with its extension, so those come
+/// first and the script is only a last resort.
+pub fn file_names(program: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    if cfg!(target_os = "windows") {
+        let extensions =
+            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        for extension in extensions.split(';').map(str::trim) {
+            if !extension.is_empty() {
+                names.push(format!("{program}{}", extension.to_ascii_lowercase()));
+            }
+        }
+    }
+    names.push(program.to_string());
+    names
+}
+
+/// Places a GUI app started from Explorer or the Start menu does not always
+/// inherit: npm's global bin folder and the Node installer's directory.
+fn extra_directories() -> Vec<PathBuf> {
+    let mut directories = Vec::new();
+    if cfg!(target_os = "windows") {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            directories.push(PathBuf::from(appdata).join("npm"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            directories.push(PathBuf::from(&local).join("npm"));
+            directories.push(PathBuf::from(local).join("Programs/nodejs"));
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles") {
+            directories.push(PathBuf::from(program_files).join("nodejs"));
+        }
+    }
+    directories
 }
 
 fn find_in_login_shell(name: &str) -> Option<PathBuf> {
+    // Windows GUI apps inherit the user's PATH from the registry, and there is
+    // no login shell that would know better (see `extra_directories`).
+    if cfg!(target_os = "windows") {
+        return None;
+    }
     // `name` comes from our code or a plugin manifest: only plain names are looked up.
     if !name
         .chars()
@@ -551,56 +601,80 @@ mod tests {
         }
     }
 
+    /// A `PATH` as this platform writes it: `:` on macOS and Linux, `;` on Windows.
+    fn path_list(directories: &[&str]) -> OsString {
+        std::env::join_paths(directories).expect("paths")
+    }
+
     #[test]
     fn node_directory_goes_before_the_node_it_must_beat() {
         // Finder's PATH has Homebrew's node; the shell picked mise's.
+        let inherited = path_list(&["/pyenv/shims", "/opt/homebrew/bin", "/usr/bin"]);
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/pyenv/shims:/opt/homebrew/bin:/usr/bin")),
+            Some(&inherited),
             Some(&node("/mise/node/bin", Some("/opt/homebrew/bin"))),
         );
         assert_eq!(
             path,
-            OsString::from("/pi/bin:/pyenv/shims:/mise/node/bin:/opt/homebrew/bin:/usr/bin")
+            path_list(&[
+                "/pi/bin",
+                "/pyenv/shims",
+                "/mise/node/bin",
+                "/opt/homebrew/bin",
+                "/usr/bin"
+            ])
         );
     }
 
     #[test]
     fn node_directory_behind_another_node_moves_before_it() {
+        let inherited = path_list(&["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]);
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/opt/homebrew/bin:/usr/local/bin:/usr/bin")),
+            Some(&inherited),
             Some(&node("/usr/local/bin", Some("/opt/homebrew/bin"))),
         );
         assert_eq!(
             path,
-            OsString::from("/pi/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin")
+            path_list(&[
+                "/pi/bin",
+                "/usr/local/bin",
+                "/opt/homebrew/bin",
+                "/usr/bin"
+            ])
         );
     }
 
     #[test]
     fn node_directory_fills_a_gap_at_the_end() {
+        let inherited = path_list(&["/usr/bin", "/bin"]);
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/usr/bin:/bin")),
+            Some(&inherited),
             Some(&node("/mise/node/bin", None)),
         );
-        assert_eq!(path, OsString::from("/pi/bin:/usr/bin:/bin:/mise/node/bin"));
+        assert_eq!(
+            path,
+            path_list(&["/pi/bin", "/usr/bin", "/bin", "/mise/node/bin"])
+        );
     }
 
     #[test]
     fn node_directory_that_already_wins_keeps_its_place() {
+        let inherited = path_list(&["/pyenv/shims", "/usr/bin"]);
         let path = child_path(
             Path::new("/pi/bin/pi"),
-            Some(OsStr::new("/pyenv/shims:/usr/bin")),
+            Some(&inherited),
             Some(&node("/usr/bin", None)),
         );
-        assert_eq!(path, OsString::from("/pi/bin:/pyenv/shims:/usr/bin"));
+        assert_eq!(path, path_list(&["/pi/bin", "/pyenv/shims", "/usr/bin"]));
     }
 
     #[test]
     fn path_without_a_remembered_node_is_unchanged() {
-        let path = child_path(Path::new("/pi/bin/pi"), Some(OsStr::new("/usr/bin")), None);
-        assert_eq!(path, OsString::from("/pi/bin:/usr/bin"));
+        let inherited = path_list(&["/usr/bin"]);
+        let path = child_path(Path::new("/pi/bin/pi"), Some(&inherited), None);
+        assert_eq!(path, path_list(&["/pi/bin", "/usr/bin"]));
     }
 }

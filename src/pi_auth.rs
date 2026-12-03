@@ -5,9 +5,12 @@
 //! itself (it opens the browser and saves the credential in its auth.json);
 //! the app never sees a token, only an API key the user types for pi.
 
+#[cfg(not(target_os = "windows"))]
 use std::fs::File;
 use std::io::{Read, Write};
+#[cfg(not(target_os = "windows"))]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(not(target_os = "windows"))]
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -163,13 +166,18 @@ pub enum LoginEvent {
 
 /// A running `pi auth login`.
 pub struct LoginProcess {
+    /// What the app types: the pseudo-terminal on macOS and Linux, pi's own
+    /// stdin on Windows (there is no pseudo-terminal to give it there).
+    #[cfg(not(target_os = "windows"))]
     input: File,
+    #[cfg(target_os = "windows")]
+    input: std::process::ChildStdin,
     child: Arc<Mutex<Child>>,
 }
 
 impl LoginProcess {
-    /// Starts `pi auth login <provider>` (`--api-key` to save a key instead
-    /// of signing in with an account) in a pseudo-terminal.
+    /// Starts `pi auth login <provider>` in a pseudo-terminal.
+    #[cfg(not(target_os = "windows"))]
     pub fn start(
         installation: &Installation,
         provider: &str,
@@ -236,6 +244,54 @@ impl LoginProcess {
         Ok((Self { input, child }, receiver))
     }
 
+    /// Starts `pi auth login <provider>`. Windows has no pseudo-terminal, so
+    /// pi talks through pipes: same questions, no terminal echo to strip.
+    #[cfg(target_os = "windows")]
+    pub fn start(
+        installation: &Installation,
+        provider: &str,
+        api_key: bool,
+    ) -> std::io::Result<(Self, mpsc::UnboundedReceiver<LoginEvent>)> {
+        let mut command = command(installation);
+        command.args(["auth", "login", provider]);
+        if api_key {
+            command.arg("--api-key");
+        }
+        command
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        let missing = |stream: &str| std::io::Error::other(format!("{stream} is unavailable"));
+        let input = child.stdin.take().ok_or_else(|| missing("stdin"))?;
+        let output = child.stdout.take().ok_or_else(|| missing("stdout"))?;
+        let errors = child.stderr.take().ok_or_else(|| missing("stderr"))?;
+        let child = Arc::new(Mutex::new(child));
+        let (sender, receiver) = mpsc::unbounded();
+        let readers = [
+            pipe_reader(output, sender.clone()),
+            pipe_reader(errors, sender.clone()),
+        ];
+        let waiter = child.clone();
+        std::thread::spawn(move || {
+            let code = loop {
+                match waiter.lock().unwrap().try_wait() {
+                    Ok(Some(status)) => break status.code(),
+                    Ok(None) => {}
+                    Err(_) => break None,
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            // Everything pi printed goes out before the app is told it exited.
+            for reader in readers {
+                let _ = reader.join();
+            }
+            sender.unbounded_send(LoginEvent::Exited(code)).ok();
+        });
+        Ok((Self { input, child }, receiver))
+    }
+
     /// Answers pi's question: the text and Enter.
     pub fn answer(&mut self, text: &str) -> std::io::Result<()> {
         let line: String = text
@@ -243,13 +299,21 @@ impl LoginProcess {
             .filter(|character| !character.is_control())
             .collect();
         self.input.write_all(line.as_bytes())?;
-        self.input.write_all(b"\r")?;
+        // A terminal takes a carriage return as Enter; a pipe takes a line end.
+        if cfg!(target_os = "windows") {
+            self.input.write_all(b"\r\n")?;
+        } else {
+            self.input.write_all(b"\r")?;
+        }
         self.input.flush()
     }
 
     /// Ctrl+C, as in a terminal; the process is killed if it does not stop.
     pub fn cancel(&mut self) {
-        self.input.write_all(&[3]).ok();
+        // Without a terminal there is nobody to hand Ctrl+C to.
+        if cfg!(not(target_os = "windows")) {
+            self.input.write_all(&[3]).ok();
+        }
         let child = self.child.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
@@ -271,6 +335,7 @@ impl Drop for LoginProcess {
 }
 
 /// A pseudo-terminal wide enough that pi's lines do not wrap.
+#[cfg(not(target_os = "windows"))]
 fn open_pty() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut master = -1;
     let mut slave = -1;
@@ -299,6 +364,30 @@ fn open_pty() -> std::io::Result<(OwnedFd, OwnedFd)> {
     // SAFETY: setting FD_CLOEXEC on a descriptor we own.
     unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
     Ok((master, slave))
+}
+
+/// Forwards what pi writes on `pipe` as `LoginEvent::Output`.
+#[cfg(target_os = "windows")]
+fn pipe_reader(
+    mut pipe: impl Read + Send + 'static,
+    sender: mpsc::UnboundedSender<LoginEvent>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 4096];
+        loop {
+            match pipe.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    if sender
+                        .unbounded_send(LoginEvent::Output(buffer[..read].to_vec()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    })
 }
 
 /// What pi printed, as lines: escape sequences removed, a carriage return

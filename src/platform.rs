@@ -121,10 +121,45 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// Moves a file to the Recycle Bin, so a deleted session can still be restored.
+#[cfg(target_os = "windows")]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    use windows::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW,
+        SHFileOperationW,
+    };
+    use windows::core::PCWSTR;
+
+    // `pFrom` is a list of NUL-terminated paths closed by a second NUL.
+    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
+    from.push(0);
+    from.push(0);
+    let flags = FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0;
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        fFlags: flags as u16,
+        ..Default::default()
+    };
+    // SAFETY: `from` outlives the call and is double-NUL terminated, as required.
+    let result = unsafe { SHFileOperationW(&mut operation) };
+    if result != 0 {
+        return Err(format!(
+            "the file could not be moved to the Recycle Bin (error {result})"
+        ));
+    }
+    if operation.fAnyOperationsAborted.as_bool() {
+        return Err("moving the file to the Recycle Bin was cancelled".to_string());
+    }
+    Ok(())
+}
+
 /// `gio trash` (GLib, on GNOME and most other desktops), then `kioclient`
 /// (KDE), then `trash-put` (trash-cli). Never deletes for good: without any of
 /// them the file stays where it is.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
 pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
     use std::process::Command;
 
@@ -155,12 +190,18 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
     Err("no trash tool found (install gio, kioclient or trash-cli)".to_string())
 }
 
-/// Shows the file in Finder, or in the file manager on Linux.
+/// Shows the file in Finder, in Explorer, or in the file manager on Linux.
 pub fn reveal_in_file_manager(path: &std::path::Path) {
     use std::process::Command;
 
     let result = if cfg!(target_os = "macos") {
         Command::new("open").arg("-R").arg(path).spawn().map(drop)
+    } else if cfg!(target_os = "windows") {
+        // `explorer` takes the selection as `/select,<path>`, not as a second argument.
+        Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map(drop)
     } else {
         // The freedesktop FileManager1 interface selects the file (Nautilus,
         // Dolphin, Nemo, Thunar…); otherwise just open its folder.
@@ -205,6 +246,19 @@ pub fn open_in_editor(path: &std::path::Path) {
             command.arg("-t");
         }
         command.arg(path).spawn().map(drop)
+    } else if cfg!(target_os = "windows") {
+        // The editor's CLI when there is one, otherwise whatever opens the file.
+        match ["zed", "zeditor", "code", "code-insiders"]
+            .into_iter()
+            .find(|program| on_path(program))
+        {
+            Some(editor) => Command::new(editor).arg(path).spawn().map(drop),
+            None => Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(path)
+                .spawn()
+                .map(drop),
+        }
     } else {
         // Zed's CLI is `zed`, or `zeditor` in some distributions' packages.
         match ["zed", "zeditor"]
@@ -222,16 +276,18 @@ pub fn open_in_editor(path: &std::path::Path) {
 
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|directory| directory.join(program).is_file())
+        std::env::split_paths(&paths).any(|directory| {
+            crate::pi::file_names(program)
+                .iter()
+                .any(|name| directory.join(name).is_file())
+        })
     })
 }
 
 /// `file://` URI with the bytes that need it percent-encoded.
 fn file_uri(path: &std::path::Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-
     let mut uri = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
+    for &byte in path.as_os_str().as_encoded_bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
             uri.push(byte as char);
         } else {

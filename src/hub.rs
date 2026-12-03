@@ -560,7 +560,11 @@ impl HubView {
             .map(load_state)
             .unwrap_or_default()
         {
-            this.workspaces.push(WorkspaceEntry::new(path, expanded));
+            // Stored paths may carry the `\\?\` prefix older builds used on Windows.
+            let path = sessions::plain_path(&path);
+            if this.workspaces.iter().all(|entry| entry.path != path) {
+                this.workspaces.push(WorkspaceEntry::new(path, expanded));
+            }
         }
         this.hidden_sessions = this
             .state_path
@@ -821,6 +825,7 @@ impl HubView {
         let Some(workspace) = request
             .as_ref()
             .and_then(|request| PathBuf::from(&request.workspace).canonicalize().ok())
+            .map(|path| sessions::plain_path(&path))
             .filter(|path| path.is_dir())
         else {
             self.notice = Some((
@@ -848,7 +853,7 @@ impl HubView {
     }
 
     fn add_workspace(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let path = path.canonicalize().unwrap_or(path);
+        let path = sessions::plain_path(&path.canonicalize().unwrap_or(path));
         if let Some(entry) = self.entry_mut(&path) {
             entry.expanded = true;
         } else {
@@ -1536,6 +1541,7 @@ impl HubView {
             .as_str()
             .map(PathBuf::from)
             .and_then(|path| path.canonicalize().ok())
+            .map(|path| sessions::plain_path(&path))
             .filter(|path| path.is_dir())
         else {
             reply.finish(

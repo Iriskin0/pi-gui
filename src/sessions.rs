@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "windows"))]
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
@@ -65,6 +66,23 @@ pub fn list_sessions(workspace: &Path, limit: usize) -> Vec<SessionSummary> {
         .collect()
 }
 
+/// A path without the `\\?\` prefix Windows adds when it canonicalizes one.
+/// pi writes the plain form into its session files, so the app compares and
+/// encodes plain paths too.
+pub fn plain_path(path: &Path) -> PathBuf {
+    if cfg!(target_os = "windows")
+        && let Some(text) = path.to_str()
+        && let Some(rest) = text.strip_prefix(r"\\?\")
+    {
+        // `\\?\UNC\server\share` is the long form of `\\server\share`.
+        return match rest.strip_prefix("UNC\\") {
+            Some(unc) => PathBuf::from(format!(r"\\{unc}")),
+            None => PathBuf::from(rest),
+        };
+    }
+    path.to_path_buf()
+}
+
 /// Mirrors pi's lookup order: `PI_CODING_AGENT_SESSION_DIR`, the project and
 /// global `sessionDir` settings, then `<agent dir>/sessions`. Sessions are
 /// normally grouped in a per-workspace subdirectory; a custom directory may be
@@ -102,6 +120,7 @@ fn setting_session_dir(settings_path: &Path) -> Option<PathBuf> {
 
 /// `/Users/me/project` → `--Users-me-project--`, as documented in pi's session format.
 fn encode_workspace(workspace: &Path) -> String {
+    let workspace = plain_path(workspace);
     let path = workspace.to_string_lossy();
     let trimmed = path.trim_start_matches(['/', '\\']);
     format!("--{}--", trimmed.replace(['/', '\\', ':'], "-"))
@@ -186,6 +205,7 @@ pub fn foreign_lease_holder(session: &Path) -> Option<String> {
     )
 }
 
+#[cfg(not(target_os = "windows"))]
 fn process_is_alive(pid: u64) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
@@ -193,6 +213,21 @@ fn process_is_alive(pid: u64) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+#[cfg(target_os = "windows")]
+fn process_is_alive(pid: u64) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    // A pid that no longer exists cannot be opened; one that can is alive.
+    match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) } {
+        Ok(handle) => {
+            unsafe { CloseHandle(handle) }.ok();
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 pub fn message_text(message: &Value) -> String {
@@ -243,7 +278,10 @@ pub fn display_path(path: &Path) -> String {
 }
 
 pub fn home_directory() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        // Windows leaves HOME unset; a GUI app started from Explorer only has this.
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
 }
 
 /// The app's own files (settings, projects, plugins): `~/Library/Application
@@ -253,7 +291,20 @@ pub fn app_data_directory() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return Some(home_directory()?.join("Library/Application Support/pi-gpui"));
     }
+    if cfg!(target_os = "windows") {
+        return Some(roaming_directory()?.join("pi-gpui"));
+    }
     Some(xdg_directory("XDG_CONFIG_HOME", ".config")?.join("pi-gpui"))
+}
+
+/// `%APPDATA%` on Windows, the same place Explorer-launched apps keep theirs.
+fn roaming_directory() -> Option<PathBuf> {
+    xdg_directory("APPDATA", "AppData/Roaming")
+}
+
+/// `%LOCALAPPDATA%` on Windows.
+fn local_directory() -> Option<PathBuf> {
+    xdg_directory("LOCALAPPDATA", "AppData/Local")
 }
 
 /// Downloads that can be thrown away: `~/Library/Caches/pi-gpui` on macOS,
@@ -261,6 +312,9 @@ pub fn app_data_directory() -> Option<PathBuf> {
 pub fn app_cache_directory() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return Some(home_directory()?.join("Library/Caches/pi-gpui"));
+    }
+    if cfg!(target_os = "windows") {
+        return Some(local_directory()?.join("pi-gpui").join("cache"));
     }
     Some(xdg_directory("XDG_CACHE_HOME", ".cache")?.join("pi-gpui"))
 }
@@ -274,8 +328,12 @@ fn xdg_directory(variable: &str, fallback: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn same_directory(cwd: &str, workspace: &Path) -> bool {
-    let cwd = Path::new(cwd);
-    cwd == workspace || cwd.canonicalize().is_ok_and(|cwd| cwd == workspace)
+    let cwd = plain_path(Path::new(cwd));
+    let workspace = plain_path(workspace);
+    cwd == workspace
+        || cwd
+            .canonicalize()
+            .is_ok_and(|cwd| plain_path(&cwd) == workspace)
 }
 
 pub(crate) fn trim_line(line: &[u8]) -> &[u8] {
@@ -306,6 +364,44 @@ mod tests {
     }
 
     #[test]
+    fn verbatim_windows_paths_encode_like_pi_writes_them() {
+        // `canonicalize` on Windows answers with `\\?\C:\…`; pi writes the
+        // plain form into its session files and its folder names.
+        assert_eq!(
+            encode_workspace(Path::new(r"\\?\C:\Users\me\pi-start")),
+            "--C--Users-me-pi-start--"
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\Users\me\pi-start")),
+            PathBuf::from(r"C:\Users\me\pi-start")
+        );
+        // The long form of a network path keeps its `\\server\share` start.
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\project")),
+            PathBuf::from(r"\\server\share\project")
+        );
+    }
+
+    #[test]
+    fn a_session_of_this_workspace_is_recognised_however_the_path_is_written() {
+        let directory =
+            std::env::temp_dir().join(format!("pi-gpui-test-dirs-{}", std::process::id()));
+        fs::create_dir_all(&directory).expect("temp dir");
+        let workspace = directory.canonicalize().expect("canonical");
+        // The session says what `pi` was given; the app compares with what it stores.
+        assert!(same_directory(&workspace.to_string_lossy(), &workspace));
+        assert!(same_directory(
+            &plain_path(&workspace).to_string_lossy(),
+            &workspace
+        ));
+        assert!(!same_directory(
+            &directory.join("elsewhere").to_string_lossy(),
+            &workspace
+        ));
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
     fn title_prefers_latest_session_name() {
         let directory = std::env::temp_dir().join(format!("pi-gpui-test-{}", std::process::id()));
         fs::create_dir_all(&directory).expect("temp dir");
@@ -315,7 +411,7 @@ mod tests {
         writeln!(
             file,
             r#"{{"type":"session","version":3,"id":"x","cwd":"{}"}}"#,
-            workspace.display()
+            workspace.display().to_string().replace('\\', "\\\\")
         )
         .expect("write");
         writeln!(file, r#"{{"type":"message","id":"a","message":{{"role":"user","content":"  \nFirst question\nsecond line"}}}}"#).expect("write");

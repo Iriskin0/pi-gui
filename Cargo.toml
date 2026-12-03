@@ -24,12 +24,25 @@ regex = "1"
 # Already comes with gpui; local time for message timestamps.
 libc = "0.2"
 # Already comes with gpui; decodes plugin view frames without the async asset cache.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# bmp and tiff are what the clipboard often holds, converted to png below.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "tiff"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
 # Already comes with gpui; Objective-C blocks for the folder picker's completion handler.
 block = "0.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Already comes with gpui: the Trash, single-instance pipes, process checks.
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.dev]
 # GPUI is slow in unoptimized builds; optimize dependencies, keep our code debuggable.

@@ -489,10 +489,7 @@ fn load_changes(workspace: &Path) -> Result<Option<Changes>, String> {
     // A fresh repository has no HEAD yet: compare with the empty tree.
     let base = match git(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
         Ok(_) => "HEAD".to_string(),
-        Err(_) => git(&root, &["hash-object", "-t", "tree", "/dev/null"])
-            .map_err(GitError::message)?
-            .trim()
-            .to_string(),
+        Err(_) => empty_tree(&root).map_err(GitError::message)?,
     };
     let diff = git(
         &root,
@@ -528,6 +525,14 @@ impl GitError {
             GitError::Spawn(message) | GitError::Failed(message) => message,
         }
     }
+}
+
+/// The hash of the empty tree: what a repository without commits diffs against.
+fn empty_tree(directory: &Path) -> Result<String, GitError> {
+    // `git mktree` reads a tree from stdin, and none is the empty tree. git for
+    // Windows cannot be given `/dev/null` as a path, so this is the one way
+    // that works everywhere.
+    git(directory, &["mktree"]).map(|hash| hash.trim().to_string())
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> Result<String, GitError> {
