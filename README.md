@@ -62,7 +62,7 @@ Plugins can draw live views inside tool calls, in any language. [This one](examp
 
 ## Features
 
-- Projects and their pi sessions in a sidebar. Every open session runs its own pi, so switching never stops work.
+- Projects and their pi sessions in a sidebar: grouped by project, or one list of every session, newest first, with its project under the title (the button next to the search icon switches, and the choice is remembered). Every open session runs its own pi, so switching never stops work.
 - Slash commands: pi's extension commands, prompt templates and skills, plus `/compact`, `/tree`, `/fork`, `/clone`, `/model`, `/new`, `/name`, `/session`, `/copy`, `/export`.
 - Side panels like Zed's docks: projects on the left; the project's files (colored by git status) and its git changes in a floating panel on the right. Right-click a panel's tab to move it to the other side; drag a panel's edge to resize it.
 - Session tree with keyboard navigation and branch summaries.

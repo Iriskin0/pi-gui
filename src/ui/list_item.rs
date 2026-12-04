@@ -23,6 +23,8 @@ pub struct ListItem {
     children: Vec<AnyElement>,
     on_click: Option<ClickHandler>,
     tooltip: Option<TooltipBuilder>,
+    /// Room for one line (the default) or more, as with a subtitle.
+    height: Option<f32>,
 }
 
 impl ListItem {
@@ -37,7 +39,14 @@ impl ListItem {
             children: Vec::new(),
             on_click: None,
             tooltip: None,
+            height: None,
         }
+    }
+
+    /// A taller row, for a title with a subtitle under it.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
     }
 
     pub fn indent_level(mut self, level: usize) -> Self {
@@ -99,7 +108,7 @@ impl RenderOnce for ListItem {
             .items_center()
             .gap(px(6.))
             .w_full()
-            .h(px(ROW_HEIGHT))
+            .h(px(self.height.unwrap_or(ROW_HEIGHT)))
             .pl(px(6. + self.indent_level as f32 * INDENT_WIDTH))
             .pr(px(4.))
             .rounded(px(5.))

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::{
     AnyElement, AnyView, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable,
@@ -180,9 +181,15 @@ struct SessionRow {
     title: String,
     open_chat: Option<Entity<ChatView>>,
     workspace: PathBuf,
+    /// The project's folder name, shown under the title when sessions of all
+    /// projects are listed together.
+    workspace_name: SharedString,
     file: Option<PathBuf>,
     /// "3h" for listed sessions.
     age: Option<String>,
+    /// When the last message was written; a session pi has not written yet
+    /// counts as just now.
+    modified: Option<SystemTime>,
     hidden: bool,
 }
 
@@ -366,6 +373,9 @@ pub struct HubView {
     /// Kept at the top of its project, above the sessions sorted by recency:
     /// a session that spawns subagents stays where it was put.
     pinned_sessions: HashSet<PathBuf>,
+    /// Sessions of every project in one list, newest first, instead of one
+    /// block per project.
+    sessions_by_recency: bool,
     /// Workspaces whose hidden sessions are shown for now.
     show_hidden: HashSet<PathBuf>,
     session_menu: Option<SessionMenu>,
@@ -548,6 +558,7 @@ impl HubView {
             title_bar_drag_pending: false,
             hidden_sessions: HashSet::new(),
             pinned_sessions: HashSet::new(),
+            sessions_by_recency: false,
             show_hidden: HashSet::new(),
             session_menu: None,
             app_menu: None,
@@ -611,6 +622,13 @@ impl HubView {
             .as_deref()
             .map(load_pinned_sessions)
             .unwrap_or_default();
+        this.sessions_by_recency = this
+            .state_path
+            .as_deref()
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|state| state["sessionsByRecency"].as_bool())
+            .unwrap_or(false);
         if let Some(path) = initial_workspace {
             this.add_workspace(path.clone(), cx);
             this.pending_open = Some((path, None));
@@ -1698,6 +1716,7 @@ impl HubView {
             "docks": self.docks.to_json(),
             "hiddenSessions": self.hidden_sessions.iter().collect::<Vec<_>>(),
             "pinnedSessions": self.pinned_sessions.iter().collect::<Vec<_>>(),
+            "sessionsByRecency": self.sessions_by_recency,
             "workspaces": self.workspaces.iter().map(|entry| json!({
                 "path": entry.path,
                 "expanded": entry.expanded,
@@ -1738,6 +1757,9 @@ impl HubView {
 
     /// Projects and their sessions, in whichever dock holds them.
     fn render_sessions_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.sessions_by_recency {
+            return self.render_recent_sessions(cx);
+        }
         let mut workspaces = Vec::with_capacity(self.workspaces.len());
         for (index, entry) in self.workspaces.iter().enumerate() {
             workspaces.push(self.render_workspace(index, entry, cx));
@@ -1757,6 +1779,88 @@ impl HubView {
                     .px(px(6.))
                     .pb(px(10.))
                     .children(workspaces),
+            )
+            .child(self.render_installation_status(cx))
+            .into_any_element()
+    }
+
+    /// Both docks are plain sidebars, flush with the window edges.
+    fn render_recent_sessions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (rows, hidden_count, showing_hidden) = self.recent_session_rows(cx);
+        let mut list: Vec<AnyElement> = rows
+            .into_iter()
+            .map(|row| self.render_session_row(row, cx))
+            .collect();
+        if hidden_count > 0 {
+            let label = if showing_hidden {
+                "Hide hidden sessions".to_string()
+            } else if hidden_count == 1 {
+                "1 hidden session".to_string()
+            } else {
+                format!("{hidden_count} hidden sessions")
+            };
+            list.push(
+                ListItem::new("recent-show-hidden")
+                    .start_slot(
+                        div().w(px(12.)).flex().justify_center().child(
+                            Icon::new(if showing_hidden {
+                                IconName::Eye
+                            } else {
+                                IconName::EyeOff
+                            })
+                            .size(IconSize::XSmall)
+                            .color(Color::Placeholder),
+                        ),
+                    )
+                    .child(
+                        Label::new(label)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Placeholder),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let paths: Vec<PathBuf> =
+                            this.workspaces.iter().map(|entry| entry.path.clone()).collect();
+                        if this.show_hidden.len() == paths.len() {
+                            this.show_hidden.clear();
+                        } else {
+                            this.show_hidden.extend(paths);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if list.is_empty() {
+            let placeholder = if self.workspaces.is_empty() {
+                "Add a project to get started"
+            } else {
+                "No sessions yet"
+            };
+            list.push(
+                div()
+                    .id("recent-placeholder")
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .child(Label::new(placeholder).size(LabelSize::Small).color(Color::Placeholder))
+                    .into_any_element(),
+            );
+        }
+        v_flex()
+            .size_full()
+            .child(
+                div()
+                    .id("sidebar-scroll")
+                    .when(
+                        matches!(self.installation, InstallationState::Failed(_)),
+                        |this| this.opacity(0.55),
+                    )
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(px(6.))
+                    .pb(px(10.))
+                    .children(list),
             )
             .child(self.render_installation_status(cx))
             .into_any_element()
@@ -2105,13 +2209,19 @@ impl HubView {
                     }))
                     .into_any_element()
             } else {
-                Label::new(active.map(PanelKind::title).unwrap_or_default())
+                // One list of every project's sessions is not a list of projects.
+                let title = match active {
+                    Some(PanelKind::Sessions) if self.sessions_by_recency => "Sessions",
+                    other => other.map(PanelKind::title).unwrap_or_default(),
+                };
+                Label::new(title)
                     .size(LabelSize::Small)
                     .color(Color::Muted)
                     .weight(FontWeight::MEDIUM)
                     .into_any_element()
             };
         let actions = (active == Some(PanelKind::Sessions)).then(|| {
+            let by_recency = self.sessions_by_recency;
             h_flex()
                 .gap(px(2.))
                 .child(
@@ -2120,6 +2230,28 @@ impl HubView {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_session_search(&SearchSessions, window, cx)
                         })),
+                )
+                // The icon is the layout in use; the tooltip names the other one.
+                .child(
+                    IconButton::new(
+                        "sessions-order",
+                        if by_recency {
+                            IconName::Clock
+                        } else {
+                            IconName::ListTree
+                        },
+                    )
+                    .toggle_state(by_recency)
+                    .tooltip(Tooltip::text(if by_recency {
+                        "Sessions by recency: click to group by project"
+                    } else {
+                        "Grouped by project: click to sort by recency"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sessions_by_recency = !this.sessions_by_recency;
+                        this.save(cx);
+                        cx.notify();
+                    })),
                 )
                 .child(
                     IconButton::new("add-workspace", IconName::Plus)
@@ -2648,8 +2780,10 @@ impl HubView {
                     title: view.title(),
                     open_chat: Some(chat.view.clone()),
                     workspace: entry.path.clone(),
+                    workspace_name: entry.name.clone(),
                     file: view.session_file().map(Path::to_path_buf),
                     age: None,
+                    modified: Some(SystemTime::now()),
                     hidden: false,
                 });
             }
@@ -2669,8 +2803,10 @@ impl HubView {
                 title,
                 open_chat: open,
                 workspace: entry.path.clone(),
+                workspace_name: entry.name.clone(),
                 file: Some(summary.path.clone()),
                 age: Some(sessions::relative_age(summary.modified)),
+                modified: Some(summary.modified),
                 // The session being worked on stays visible even if hidden.
                 hidden: self.hidden_sessions.contains(&summary.path) && !is_active,
             });
@@ -2679,6 +2815,26 @@ impl HubView {
         // recency.
         pinned_first(&mut rows, &self.pinned_sessions);
         rows
+    }
+
+    /// Every visible session of every project in one list, pinned first and
+    /// then newest first, for the sidebar's "by recency" layout.
+    fn recent_session_rows(&self, cx: &App) -> (Vec<SessionRow>, usize, bool) {
+        let mut rows: Vec<SessionRow> = self
+            .workspaces
+            .iter()
+            .flat_map(|entry| self.session_rows(entry, cx))
+            .collect();
+        let hidden = rows.iter().filter(|row| row.hidden).count();
+        let showing_hidden = self.workspaces.iter().all(|entry| {
+            self.show_hidden.contains(&entry.path)
+                || !rows
+                    .iter()
+                    .any(|row| row.hidden && row.workspace == entry.path)
+        });
+        rows.retain(|row| !row.hidden || showing_hidden);
+        recent_first(&mut rows, &self.pinned_sessions);
+        (rows, hidden, showing_hidden)
     }
 
     /// ⌘1…⌘9: switches to the n-th open session tab.
@@ -2749,6 +2905,7 @@ impl HubView {
             )
         };
 
+        let is_renaming = renaming.is_some();
         let title: AnyElement =
             match renaming {
                 Some(input) => div()
@@ -2775,6 +2932,26 @@ impl HubView {
                     .truncate()
                     .into_any_element(),
             };
+
+        // One list for every project: the title, with its project under it.
+        let by_recency = self.sessions_by_recency;
+        let title: AnyElement = if by_recency && !is_renaming {
+            v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                // Both lines get a width of their own: a label next to a nowrap
+                // one collapses to an ellipsis inside a column.
+                .child(div().w_full().child(title))
+                .child(div().w_full().child(
+                    Label::new(row.workspace_name.clone())
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder)
+                        .truncate(),
+                ))
+                .into_any_element()
+        } else {
+            title
+        };
 
         let menu_button = IconButton::new(
             ElementId::Name(format!("session-menu:{}", row.id).into()),
@@ -2849,12 +3026,16 @@ impl HubView {
                 .children(close_button),
         };
 
-        let item = ListItem::new(row.id.clone())
-            .indent_level(1)
+        let mut item = ListItem::new(row.id.clone())
+            .indent_level(if by_recency { 0 } else { 1 })
             .toggle_state(is_active)
             .start_slot(div().w(px(12.)).flex().justify_center().child(marker))
             .child(title)
             .on_click(on_click);
+        if by_recency {
+            // Room for the project's name under the title.
+            item = item.height(42.);
+        }
         item.when_some(row.age.clone(), |item, age| {
             item.end_slot(
                 Label::new(age)
@@ -5316,18 +5497,42 @@ fn pinned_first(rows: &mut [SessionRow], pinned: &HashSet<PathBuf>) {
     });
 }
 
+/// Pinned sessions first, then by the time of the last message, newest first.
+/// A session pi has not written yet counts as just now.
+fn recent_first(rows: &mut [SessionRow], pinned: &HashSet<PathBuf>) {
+    rows.sort_by(|left, right| {
+        let is_pinned = |row: &SessionRow| {
+            row.file
+                .as_ref()
+                .is_some_and(|file| pinned.contains(file))
+        };
+        is_pinned(right)
+            .cmp(&is_pinned(left))
+            .then_with(|| right.modified.cmp(&left.modified))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn row(file: &str, rows: &mut Vec<SessionRow>) {
+        recent_row(file, None, rows);
+    }
+
+    /// A listed session, `modified` seconds ago (none: never written, so just now).
+    fn recent_row(file: &str, modified: Option<u64>, rows: &mut Vec<SessionRow>) {
         rows.push(SessionRow {
             id: ElementId::Name(file.to_string().into()),
             title: file.to_string(),
             open_chat: None,
             workspace: PathBuf::from("/project"),
+            workspace_name: "project".into(),
             file: Some(PathBuf::from(file)),
             age: None,
+            modified: Some(
+                SystemTime::now() - std::time::Duration::from_secs(modified.unwrap_or(0)),
+            ),
             hidden: false,
         });
     }
@@ -5361,6 +5566,42 @@ mod tests {
     }
 
     #[test]
+    fn recent_first_puts_the_newest_on_top_and_pinned_above_them() {
+        let pinned: HashSet<PathBuf> = [PathBuf::from("/old-but-pinned")].into_iter().collect();
+        let mut rows = Vec::new();
+        // Deliberately out of order: an hour old, a week old, a minute ago.
+        recent_row("/hour", Some(3_600), &mut rows);
+        recent_row("/old-but-pinned", Some(7 * 24 * 3_600), &mut rows);
+        recent_row("/week", Some(7 * 24 * 3_600), &mut rows);
+        recent_row("/minute", Some(60), &mut rows);
+        recent_first(&mut rows, &pinned);
+        assert_eq!(
+            titles(&rows),
+            ["/old-but-pinned", "/minute", "/hour", "/week"]
+        );
+    }
+
+    #[test]
+    fn recent_first_keeps_a_session_pi_has_not_written_yet_at_the_top() {
+        let pinned = HashSet::new();
+        let mut rows = Vec::new();
+        recent_row("/hour", Some(3_600), &mut rows);
+        rows.push(SessionRow {
+            id: ElementId::Name("new".into()),
+            title: "/new".to_string(),
+            open_chat: None,
+            workspace: PathBuf::from("/project"),
+            workspace_name: "project".into(),
+            file: None,
+            age: None,
+            modified: Some(SystemTime::now()),
+            hidden: false,
+        });
+        recent_first(&mut rows, &pinned);
+        assert_eq!(titles(&rows), ["/new", "/hour"]);
+    }
+
+    #[test]
     fn a_row_still_starting_pi_stays_with_the_others() {
         let pinned: HashSet<PathBuf> = [PathBuf::from("/b")].into_iter().collect();
         let mut rows = Vec::new();
@@ -5373,8 +5614,10 @@ mod tests {
             title: "/new".to_string(),
             open_chat: None,
             workspace: PathBuf::from("/project"),
+            workspace_name: "project".into(),
             file: None,
             age: None,
+            modified: Some(SystemTime::now()),
             hidden: false,
         });
         pinned_first(&mut rows, &pinned);

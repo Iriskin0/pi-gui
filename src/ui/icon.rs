@@ -45,6 +45,7 @@ icons! {
     ArrowUp => "arrow_up",
     Archive => "archive",
     Check => "check",
+    Clock => "clock",
     ChevronDown => "chevron_down",
     ChevronRight => "chevron_right",
     Close => "close",
