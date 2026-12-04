@@ -34,6 +34,11 @@ Needs the MSVC toolchain; the Rust version comes from `rust-toolchain.toml`.
 
 Close the app before rebuilding: Windows will not replace a running `.exe`.
 
+The build is a GUI-subsystem binary (`#![windows_subsystem = "windows"]` in
+`src/main.rs`), so a shortcut or Explorer start shows no console window. Run
+from a terminal and the app still prints there (`--version`, `--pi-compat`),
+since it inherits the terminal's handles.
+
 ## Run
 
 ```sh

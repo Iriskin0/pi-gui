@@ -1,3 +1,8 @@
+// A GUI app, not a console one: started from Explorer or a shortcut, it shows
+// no console window. A terminal that redirects its output still gets it
+// (`pi-gpui --pi-compat > file`), and tests keep the console so they can print.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod attachments;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod automation;
