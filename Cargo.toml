@@ -32,6 +32,10 @@ objc = "0.2"
 # Already comes with gpui; Objective-C blocks for the folder picker's completion handler.
 block = "0.1"
 
+[target.'cfg(target_os = "windows")'.build-dependencies]
+# Already comes with gpui: puts the icon into the exe with rc.exe (build.rs).
+embed-resource = "3"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 # Already comes with gpui: the Trash, single-instance pipes, process checks.
 windows = { version = "0.61", features = [

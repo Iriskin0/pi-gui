@@ -73,6 +73,7 @@ The app keeps its files in `%APPDATA%\pi-gpui` and its cache in
 | Attachments | Hard link (or a copy) instead of a symlink; clipboard BMP/TIFF is turned into PNG by the `image` crate instead of `sips` |
 | Session leases | pi-gui's `.lease` files name a pid; Windows keeps a pid alive while any handle to the process is open, so liveness comes from `GetExitCodeProcess`, not from being able to open it — a closed pi-gui frees its sessions at once instead of after the five-minute TTL |
 | Child processes | every program the app starts goes through `platform::command`, which passes `CREATE_NO_WINDOW`: a GUI app has no console, so Windows would otherwise open one (Windows Terminal here) for each `cmd`, `git` or `curl` |
+| Icon | `resources/windows/pi-gpui.ico` is compiled into the exe as resource 1 by `build.rs` (with `embed-resource`), which is what gpui's Windows backend loads for the window class: the taskbar, Alt+Tab and Explorer take it from there. The `.ico` is the Linux icon at 16–256 px |
 | Provider login | `pi auth login` runs on pipes: same questions, but pi cannot hide a typed key the way a terminal does |
 | Keys | `cmd-…` bindings already map to Ctrl off macOS, unchanged |
 | Updates | Off: a bare `.exe` is not a bundle, so the app never checks for releases. "Restart" relaunches through `cmd` |
@@ -87,8 +88,6 @@ The app keeps its files in `%APPDATA%\pi-gpui` and its cache in
   message field are not turned into attachments; pasted images and drag and
   drop work.
 - **No auto-update** and no `pi-gpui://` registration (see above).
-- **Default window icon**, since there is no `.rc`/manifest for the Windows
-  build.
 - Window management comes from gpui's Windows backend, which is less finished
   than the macOS one. Dragging by the title bar is the app's own
   (`platform::start_window_drag` posts a caption drag to the window, which
