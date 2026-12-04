@@ -37,7 +37,9 @@ Close the app before rebuilding: Windows will not replace a running `.exe`.
 The build is a GUI-subsystem binary (`#![windows_subsystem = "windows"]` in
 `src/main.rs`), so a shortcut or Explorer start shows no console window. Run
 from a terminal and the app still prints there (`--version`, `--pi-compat`),
-since it inherits the terminal's handles.
+since it inherits the terminal's handles. Every child it starts is given
+`CREATE_NO_WINDOW` for the same reason, `pi` included — otherwise each session
+would bring up its own terminal window.
 
 ## Run
 
@@ -70,6 +72,7 @@ The app keeps its files in `%APPDATA%\pi-gpui` and its cache in
 | Reveal, open | `explorer /select,`; Zed, VS Code or whatever opens the file |
 | Attachments | Hard link (or a copy) instead of a symlink; clipboard BMP/TIFF is turned into PNG by the `image` crate instead of `sips` |
 | Session leases | pi-gui's `.lease` files name a pid; Windows keeps a pid alive while any handle to the process is open, so liveness comes from `GetExitCodeProcess`, not from being able to open it — a closed pi-gui frees its sessions at once instead of after the five-minute TTL |
+| Child processes | every program the app starts goes through `platform::command`, which passes `CREATE_NO_WINDOW`: a GUI app has no console, so Windows would otherwise open one (Windows Terminal here) for each `cmd`, `git` or `curl` |
 | Provider login | `pi auth login` runs on pipes: same questions, but pi cannot hide a typed key the way a terminal does |
 | Keys | `cmd-…` bindings already map to Ctrl off macOS, unchanged |
 | Updates | Off: a bare `.exe` is not a bundle, so the app never checks for releases. "Restart" relaunches through `cmd` |

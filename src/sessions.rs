@@ -209,7 +209,7 @@ pub fn foreign_lease_holder(session: &Path) -> Option<String> {
 
 #[cfg(not(target_os = "windows"))]
 fn process_is_alive(pid: u64) -> bool {
-    Command::new("kill")
+    crate::platform::command("kill")
         .args(["-0", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -461,13 +461,13 @@ mod liveness_tests {
     fn exit_now() -> std::process::Command {
         #[cfg(windows)]
         {
-            let mut command = std::process::Command::new("cmd");
+            let mut command = crate::platform::command("cmd");
             command.args(["/C", "exit"]);
             command
         }
         #[cfg(not(windows))]
         {
-            let mut command = std::process::Command::new("sh");
+            let mut command = crate::platform::command("sh");
             command.args(["-c", "exit"]);
             command
         }
@@ -477,13 +477,13 @@ mod liveness_tests {
     fn stay_up() -> std::process::Command {
         #[cfg(windows)]
         {
-            let mut command = std::process::Command::new("cmd");
+            let mut command = crate::platform::command("cmd");
             command.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
             command
         }
         #[cfg(not(windows))]
         {
-            let mut command = std::process::Command::new("sh");
+            let mut command = crate::platform::command("sh");
             command.args(["-c", "sleep 10"]);
             command
         }

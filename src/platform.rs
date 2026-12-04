@@ -6,6 +6,32 @@
 
 use gpui::Window;
 
+/// A command for a program the app runs itself.
+///
+/// The app is a GUI-subsystem binary with no console, so Windows would give
+/// every console program it starts — `pi` through `cmd.exe`, `git`, `curl` — a
+/// new console window. `CREATE_NO_WINDOW` gives it a console without a window.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    hide_console(&mut command);
+    command
+}
+
+/// Stops `command` from bringing up a console window on Windows; a no-op
+/// elsewhere. Call it on any command the app spawns.
+pub fn hide_console(command: &mut std::process::Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+
+        /// `CREATE_NO_WINDOW`: a console for the child, but no window for it.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = command;
+}
+
 /// Starts dragging the window from our custom title bar.
 ///
 /// Call it on the first mouse move after a mouse down in the title bar, like
@@ -169,7 +195,7 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
         ("trash-put", &["--"]),
     ];
     for (program, args) in attempts {
-        let mut command = Command::new(program);
+        let mut command = command(program);
         command.args(args).arg(path);
         if program == "kioclient" {
             command.arg("trash:/");
@@ -192,13 +218,12 @@ pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
 
 /// Shows the file in Finder, in Explorer, or in the file manager on Linux.
 pub fn reveal_in_file_manager(path: &std::path::Path) {
-    use std::process::Command;
 
     let result = if cfg!(target_os = "macos") {
-        Command::new("open").arg("-R").arg(path).spawn().map(drop)
+        command("open").arg("-R").arg(path).spawn().map(drop)
     } else if cfg!(target_os = "windows") {
         // `explorer` takes the selection as `/select,<path>`, not as a second argument.
-        Command::new("explorer")
+        command("explorer")
             .arg(format!("/select,{}", path.display()))
             .spawn()
             .map(drop)
@@ -206,7 +231,7 @@ pub fn reveal_in_file_manager(path: &std::path::Path) {
         // The freedesktop FileManager1 interface selects the file (Nautilus,
         // Dolphin, Nemo, Thunar…); otherwise just open its folder.
         let uri = file_uri(path);
-        let selected = Command::new("gdbus")
+        let selected = command("gdbus")
             .args([
                 "call",
                 "--session",
@@ -225,7 +250,7 @@ pub fn reveal_in_file_manager(path: &std::path::Path) {
             Ok(())
         } else {
             let folder = path.parent().unwrap_or(path);
-            Command::new("xdg-open").arg(folder).spawn().map(drop)
+            command("xdg-open").arg(folder).spawn().map(drop)
         }
     };
     if let Err(error) = result {
@@ -235,11 +260,10 @@ pub fn reveal_in_file_manager(path: &std::path::Path) {
 
 /// Opens a file in Zed when it is installed, otherwise in the default editor.
 pub fn open_in_editor(path: &std::path::Path) {
-    use std::process::Command;
 
     let result = if cfg!(target_os = "macos") {
         let zed = std::path::Path::new("/Applications/Zed.app");
-        let mut command = Command::new("open");
+        let mut command = command("open");
         if zed.exists() {
             command.arg("-a").arg(zed);
         } else {
@@ -252,8 +276,8 @@ pub fn open_in_editor(path: &std::path::Path) {
             .into_iter()
             .find(|program| on_path(program))
         {
-            Some(editor) => Command::new(editor).arg(path).spawn().map(drop),
-            None => Command::new("cmd")
+            Some(editor) => command(editor).arg(path).spawn().map(drop),
+            None => command("cmd")
                 .args(["/C", "start", ""])
                 .arg(path)
                 .spawn()
@@ -265,8 +289,8 @@ pub fn open_in_editor(path: &std::path::Path) {
             .into_iter()
             .find(|program| on_path(program))
         {
-            Some(zed) => Command::new(zed).arg(path).spawn().map(drop),
-            None => Command::new("xdg-open").arg(path).spawn().map(drop),
+            Some(zed) => command(zed).arg(path).spawn().map(drop),
+            None => command("xdg-open").arg(path).spawn().map(drop),
         }
     };
     if let Err(error) = result {

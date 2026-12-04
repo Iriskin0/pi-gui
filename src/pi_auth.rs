@@ -41,7 +41,7 @@ pub struct ProviderStatus {
 }
 
 fn command(installation: &Installation) -> Command {
-    let mut command = Command::new(&installation.executable);
+    let mut command = crate::platform::command(&installation.executable);
     command.env(
         "PATH",
         pi::path_with_executable_dir(&installation.executable),

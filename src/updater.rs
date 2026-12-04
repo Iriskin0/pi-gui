@@ -294,7 +294,7 @@ fn spawn_relaunch(launch: &str, cleanup: &str) -> std::io::Result<std::process::
         "while kill -0 {pid} 2>/dev/null; do sleep 0.1; done; {cleanup}{launch}",
         pid = std::process::id(),
     );
-    Command::new("/bin/sh")
+    crate::platform::command("/bin/sh")
         .arg("-c")
         .arg(script)
         .stdin(std::process::Stdio::null())
@@ -309,7 +309,7 @@ fn spawn_relaunch(launch: &str, cleanup: &str) -> std::io::Result<std::process::
 #[cfg(target_os = "windows")]
 fn spawn_relaunch(launch: &str, _cleanup: &str) -> std::io::Result<std::process::Child> {
     let script = format!("ping -n 3 127.0.0.1 >nul & start \"\" {launch}");
-    Command::new("cmd")
+    crate::platform::command("cmd")
         .args(["/C", &script])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -357,7 +357,7 @@ fn latest_release(current: Version, pi: Option<Version>) -> Result<Option<Releas
 }
 
 fn fetch(url: &str, current: Version) -> Result<Vec<u8>, String> {
-    let output = Command::new("curl")
+    let output = crate::platform::command("curl")
         .args(["-fsSL", "--max-time", "30"])
         .args(["-H", "Accept: application/vnd.github+json"])
         .args(["-H", &format!("User-Agent: pi-gpui/{current}")])
@@ -440,7 +440,7 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&cache);
     std::fs::create_dir_all(&cache).map_err(|error| error.to_string())?;
     let archive = cache.join("update.archive");
-    run(Command::new("curl")
+    run(crate::platform::command("curl")
         .args(["-fsSL", "--max-time", "900", "-o"])
         .arg(&archive)
         .arg(&release.url))?;
@@ -448,7 +448,7 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return stage_linux(release, bundle, &archive, &unpacked, &cache);
     }
-    run(Command::new("ditto")
+    run(crate::platform::command("ditto")
         .arg("-x")
         .arg("-k")
         .arg(&archive)
@@ -472,7 +472,7 @@ fn stage(release: &Release, bundle: &Path) -> Result<(), String> {
 
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
-    run(Command::new("ditto").arg(&app).arg(&staged)).map_err(|error| {
+    run(crate::platform::command("ditto").arg(&app).arg(&staged)).map_err(|error| {
         format!(
             "could not write next to the app in {} ({error}); move the app to a folder you can write to",
             bundle.parent().map_or_else(String::new, |parent| parent.display().to_string())
@@ -492,14 +492,14 @@ fn stage_linux(
     cache: &Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(unpacked).map_err(|error| error.to_string())?;
-    run(Command::new("tar")
+    run(crate::platform::command("tar")
         .arg("-xzf")
         .arg(archive)
         .arg("-C")
         .arg(unpacked))?;
     let app = unpacked.join("pi-gpui.app");
     let binary = app.join("bin/pi-gpui");
-    let output = Command::new(&binary)
+    let output = crate::platform::command(&binary)
         .arg("--version")
         .output()
         .map_err(|error| format!("the download has no working app: {error}"))?;
@@ -513,7 +513,7 @@ fn stage_linux(
     }
     let staged = staged_path(bundle)?;
     let _ = std::fs::remove_dir_all(&staged);
-    run(Command::new("cp").arg("-a").arg(&app).arg(&staged)).map_err(|error| {
+    run(crate::platform::command("cp").arg("-a").arg(&app).arg(&staged)).map_err(|error| {
         format!(
             "could not write next to the app in {} ({error})",
             bundle
@@ -557,7 +557,7 @@ fn staged_path(bundle: &Path) -> Result<PathBuf, String> {
 }
 
 fn plist_value(plist: &Path, key: &str) -> Result<String, String> {
-    let output = Command::new("plutil")
+    let output = crate::platform::command("plutil")
         .args(["-extract", key, "raw", "-o", "-"])
         .arg(plist)
         .output()

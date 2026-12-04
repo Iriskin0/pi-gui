@@ -174,7 +174,7 @@ pub fn check_installation() -> Result<Installation, CheckError> {
     let executable = discover().ok_or(CheckError::NotFound)?;
     remember_node_directory(&executable);
     let output = run_with_timeout(
-        Command::new(&executable)
+        crate::platform::command(&executable)
             .arg("--version")
             .env("PATH", path_with_executable_dir(&executable)),
         COMMAND_TIMEOUT,
@@ -288,7 +288,7 @@ fn find_in_login_shell(name: &str) -> Option<PathBuf> {
         })
     });
     let output = run_with_timeout(
-        Command::new(shell).args(["-ilc", &format!("command -v {name}")]),
+        crate::platform::command(shell).args(["-ilc", &format!("command -v {name}")]),
         COMMAND_TIMEOUT,
     )
     .ok()?;
@@ -469,7 +469,7 @@ pub fn spawn_pi(
     session: Option<&Path>,
     extensions: &[PathBuf],
 ) -> std::io::Result<(JsonlProcess, mpsc::Receiver<JsonlMessage>)> {
-    let mut command = Command::new(&installation.executable);
+    let mut command = crate::platform::command(&installation.executable);
     command.args(["--mode", "rpc"]);
     if let Some(bridge) = bridge_extension() {
         command.arg("--extension").arg(bridge);

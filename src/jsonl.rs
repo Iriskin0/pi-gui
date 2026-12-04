@@ -43,6 +43,8 @@ pub struct JsonlProcess {
 impl JsonlProcess {
     /// Spawns `command` with piped stdio and starts the reader/writer threads.
     pub fn spawn(command: &mut Command) -> std::io::Result<(Self, mpsc::Receiver<JsonlMessage>)> {
+        // Whatever built the command: no console window for it on Windows.
+        crate::platform::hide_console(command);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
