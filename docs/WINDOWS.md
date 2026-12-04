@@ -89,6 +89,7 @@ The app keeps its files in `%APPDATA%\pi-gpui` and its cache in
 - **No auto-update** and no `pi-gpui://` registration (see above).
 - **Default window icon**, since there is no `.rc`/manifest for the Windows
   build.
-- The taskbar and window menu come from gpui's Windows backend, which is less
-  finished than the macOS one: double-clicking the title bar maximizes, a right
-  click there opens the window menu.
+- Window management comes from gpui's Windows backend, which is less finished
+  than the macOS one. Dragging by the title bar is the app's own
+  (`platform::start_window_drag` hands Windows a caption drag), and double-
+  clicking it maximizes; a right click there opens the window menu.
