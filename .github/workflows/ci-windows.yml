@@ -1,0 +1,39 @@
+# Builds and tests the Windows app on every change to the code, so the port
+# cannot rot unnoticed. The exe is kept as an artifact for trying a change
+# before it is released.
+#
+# Separate from ci.yml and ci-macos.yml so each platform's CI can evolve on its
+# own.
+name: CI Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "assets/**", "extensions/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/ci-windows.yml"]
+  pull_request:
+    paths: ["src/**", "assets/**", "extensions/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/ci-windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the compiler; rustup installs it on first use.
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-gpui-windows-x64
+          path: target/release/pi-gpui.exe
+          if-no-files-found: error
