@@ -192,17 +192,19 @@ pub fn foreign_lease_holder(session: &Path) -> Option<String> {
         return None;
     }
     let lease: Value = serde_json::from_slice(&fs::read(&lease_path).ok()?).ok()?;
-    if let Some(pid) = lease["pid"].as_u64()
+    let pid = lease["pid"].as_u64();
+    if let Some(pid) = pid
         && !process_is_alive(pid)
     {
         return None;
     }
-    Some(
-        lease["surface"]
-            .as_str()
-            .unwrap_or("another app")
-            .to_string(),
-    )
+    let surface = lease["surface"].as_str().unwrap_or("another app");
+    // The pid lets the reader check which process is meant, e.g. with
+    // `tasklist`, when the app says a session is held somewhere.
+    Some(match pid {
+        Some(pid) => format!("{surface} (pid {pid})"),
+        None => surface.to_string(),
+    })
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -217,16 +219,24 @@ fn process_is_alive(pid: u64) -> bool {
 
 #[cfg(target_os = "windows")]
 fn process_is_alive(pid: u64) -> bool {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
 
-    // A pid that no longer exists cannot be opened; one that can is alive.
-    match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) } {
-        Ok(handle) => {
-            unsafe { CloseHandle(handle) }.ok();
-            true
-        }
-        Err(_) => false,
+    // Opening is not enough: a process that has exited keeps its pid while
+    // anyone still holds a handle to it (an unreaped child, Electron's helper
+    // processes), and OpenProcess succeeds on it. Only the exit code says
+    // whether it is running.
+    // SAFETY: the handle comes from OpenProcess and is closed here.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) else {
+            return false;
+        };
+        let mut code = 0u32;
+        let alive = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+        let _ = CloseHandle(handle);
+        alive
     }
 }
 
@@ -437,6 +447,124 @@ mod tests {
         );
 
         assert_eq!(read_title(&session, Path::new("/elsewhere")), None);
+        fs::remove_dir_all(&directory).ok();
+    }
+}
+
+#[cfg(test)]
+mod liveness_tests {
+    use super::{foreign_lease_holder, process_is_alive, LEASE_TTL};
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    /// A program that exits at once.
+    fn exit_now() -> std::process::Command {
+        #[cfg(windows)]
+        {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "exit"]);
+            command
+        }
+        #[cfg(not(windows))]
+        {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "exit"]);
+            command
+        }
+    }
+
+    /// A program that stays up until it is killed.
+    fn stay_up() -> std::process::Command {
+        #[cfg(windows)]
+        {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
+            command
+        }
+        #[cfg(not(windows))]
+        {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 10"]);
+            command
+        }
+    }
+
+    #[test]
+    fn a_running_process_is_alive() {
+        let mut child = stay_up().spawn().expect("spawn");
+        assert!(process_is_alive(child.id() as u64));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn a_finished_process_is_not_alive() {
+        // A parent that has not reaped the child still holds its handle, so
+        // Windows keeps the pid: being able to open it says nothing about it
+        // running.
+        let mut child = exit_now().spawn().expect("spawn");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!process_is_alive(child.id() as u64));
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn a_pid_nobody_has_is_not_alive() {
+        assert!(!process_is_alive(4_000_000));
+    }
+
+    fn session_with_lease(pid: u64, age: Duration) -> (std::path::PathBuf, std::path::PathBuf) {
+        let directory =
+            std::env::temp_dir().join(format!("pi-gpui-lease-{}-{pid}", std::process::id()));
+        fs::create_dir_all(&directory).expect("temp dir");
+        let session = directory.join("s.jsonl");
+        fs::write(&session, b"").expect("session");
+        let lease = directory.join("s.jsonl.lease");
+        fs::write(
+            &lease,
+            format!(r#"{{"pid":{pid},"surface":"pi-gui","hostname":"here"}}"#),
+        )
+        .expect("lease");
+        if !age.is_zero() {
+            fs::File::options()
+                .write(true)
+                .open(&lease)
+                .expect("open lease")
+                .set_modified(SystemTime::now() - age)
+                .expect("set mtime");
+        }
+        (directory, session)
+    }
+
+    #[test]
+    fn a_fresh_lease_of_a_live_process_holds_the_session() {
+        let pid = std::process::id() as u64;
+        let (directory, session) = session_with_lease(pid, Duration::ZERO);
+        assert_eq!(
+            foreign_lease_holder(&session),
+            Some(format!("pi-gui (pid {pid})"))
+        );
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn a_fresh_lease_of_a_finished_process_does_not() {
+        // pi-gui writes a lease every minute and leaves the file behind; once
+        // its process is gone the session must open at once, not after the TTL.
+        let mut child = exit_now().spawn().expect("spawn");
+        let pid = child.id() as u64;
+        std::thread::sleep(Duration::from_millis(500));
+        let (directory, session) = session_with_lease(pid, Duration::ZERO);
+        assert_eq!(foreign_lease_holder(&session), None);
+        let _ = child.wait();
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn a_lease_older_than_the_ttl_does_not() {
+        let (directory, session) =
+            session_with_lease(std::process::id() as u64, LEASE_TTL + Duration::from_secs(60));
+        assert_eq!(foreign_lease_holder(&session), None);
         fs::remove_dir_all(&directory).ok();
     }
 }

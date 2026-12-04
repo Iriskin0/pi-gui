@@ -69,6 +69,7 @@ The app keeps its files in `%APPDATA%\pi-gpui` and its cache in
 | Trash | `SHFileOperationW` with undo, so deleting a session goes to the Recycle Bin |
 | Reveal, open | `explorer /select,`; Zed, VS Code or whatever opens the file |
 | Attachments | Hard link (or a copy) instead of a symlink; clipboard BMP/TIFF is turned into PNG by the `image` crate instead of `sips` |
+| Session leases | pi-gui's `.lease` files name a pid; Windows keeps a pid alive while any handle to the process is open, so liveness comes from `GetExitCodeProcess`, not from being able to open it — a closed pi-gui frees its sessions at once instead of after the five-minute TTL |
 | Provider login | `pi auth login` runs on pipes: same questions, but pi cannot hide a typed key the way a terminal does |
 | Keys | `cmd-…` bindings already map to Ctrl off macOS, unchanged |
 | Updates | Off: a bare `.exe` is not a bundle, so the app never checks for releases. "Restart" relaunches through `cmd` |
