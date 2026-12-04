@@ -514,8 +514,14 @@ mod liveness_tests {
     }
 
     fn session_with_lease(pid: u64, age: Duration) -> (std::path::PathBuf, std::path::PathBuf) {
-        let directory =
-            std::env::temp_dir().join(format!("pi-gpui-lease-{}-{pid}", std::process::id()));
+        // Tests run in parallel in one process, so the folder needs a name of
+        // its own: the pid in the lease can repeat between them.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let directory = std::env::temp_dir().join(format!(
+            "pi-gpui-lease-{}-{pid}-{unique}",
+            std::process::id()
+        ));
         fs::create_dir_all(&directory).expect("temp dir");
         let session = directory.join("s.jsonl");
         fs::write(&session, b"").expect("session");
