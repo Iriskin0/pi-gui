@@ -1,11 +1,14 @@
 # Pi GPUI
 
-A native GUI for the [pi](https://github.com/earendil-works/pi) coding agent, written in Rust with [GPUI](https://www.gpui.rs), the UI framework behind Zed. No Electron, no webview. It runs the pi you already have over RPC, with the same models, extensions, skills and sessions you use in the terminal. For macOS and Linux.
+A native GUI for the [pi](https://github.com/earendil-works/pi) coding agent, written in Rust with [GPUI](https://www.gpui.rs), the UI framework behind Zed. No Electron, no webview. It runs the pi you already have over RPC, with the same models, extensions, skills and sessions you use in the terminal. For macOS, Linux and Windows.
+
+> **This fork** ([Iriskin0/pi-gui](https://github.com/Iriskin0/pi-gui)) adds Windows support on top of upstream [bytesbay/pi-gpui](https://github.com/bytesbay/pi-gpui). Windows builds from source for now; see [Windows](#windows).
 
 The app is 16 MB, its window is up in about 0.4 s, and it uses about 75 MB of memory at idle. Electron clients for pi take 0.5 to 1.1 s and 190 to 430 MB. Measured on an M1 Pro with no projects open, counting each app's own processes ([method and script](docs/BENCHMARKS.md)).
 
 [![macOS 13+, Apple silicon and Intel](https://img.shields.io/badge/macOS-13%2B%20Apple%20silicon%20%C2%B7%20Intel%20(beta)-111?logo=apple&logoColor=white)](#install)
 [![Linux x86_64 and arm64](https://img.shields.io/badge/Linux-x86__64%20%C2%B7%20arm64%20(beta)-111?logo=linux&logoColor=white)](#install)
+[![Windows x64](https://img.shields.io/badge/Windows-x64%20(from%20source)-111?logo=windows&logoColor=white)](#windows)
 [![MIT](https://img.shields.io/badge/license-MIT-111)](LICENSE)
 
 [Website](https://pi-gpui.dev) · [Download](https://github.com/bytesbay/pi-gpui/releases/latest) · [Plugins](docs/PLUGINS.md) · [中文](docs/README.zh-CN.md)
@@ -34,7 +37,12 @@ curl -fsSL https://pi-gpui.dev/install.sh | sh
 
 The [script](site/install.sh) puts the app in `~/.local/pi-gpui.app`, links `~/.local/bin/pi-gpui` and adds a launcher entry. It needs no root. Or unpack `pi-gpui-*-linux-*.tar.gz` from [Releases](https://github.com/bytesbay/pi-gpui/releases) yourself. It runs on X11 and Wayland and needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver. See [Linux](#linux) for what differs from the Mac app.
 
-On both systems the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar. Windows isn't supported.
+**Windows** (x64)
+
+There are no Windows downloads yet: build it yourself, it takes one command once
+the MSVC tools and Rust are installed. See [Windows](#windows).
+
+On macOS and Linux the app updates itself: when a new version is downloaded, "Restart to update" appears in the title bar. A Windows build is a bare `.exe`, not a release from this repository, so it never updates itself.
 
 Needs pi 1.4 or newer within pi 1.x. The app finds pi in `PI_EXECUTABLE`, `PATH` or your login shell (so nvm installs work).
 
@@ -135,6 +143,29 @@ The app has its own version and supports a range of pi versions (`MIN_PI` and `T
 
 Tree navigation needs something pi's RPC lacks, so the app passes a small extension of its own (`extensions/pi-gpui-bridge.ts`) to the pi processes it starts. Nothing is installed.
 
+## Windows
+
+The Windows app is the same code as the Mac app, with the parts that touch the
+system written twice. It is built from source; [docs/WINDOWS.md](docs/WINDOWS.md)
+has the details. In short:
+
+```sh
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools"
+winget install Rustlang.Rustup
+cargo build --release      # target\release\pi-gpui.exe, about 23 MB
+```
+
+What differs:
+
+- The window draws its own frame and buttons, and dragging it by the title bar is handled by the app (Windows' caption drag).
+- There is no menu bar. Settings, Check for Updates and Quit are under `…` in the title bar.
+- Shortcuts use `Ctrl` (see [Keys](#keys)); `pi` is looked up on `PATH` with `PATHEXT` (npm installs `pi.cmd`) and in npm's global folder, since there is no login shell to ask.
+- Settings, projects and plugins live in `%APPDATA%\pi-gpui`, the cache in `%LOCALAPPDATA%\pi-gpui\cache`.
+- Deleted sessions go to the Recycle Bin.
+- Only one app runs per user: starting `pi-gpui.exe` again, with a folder or a `pi-gpui://` link, hands it to the running app over a named pipe.
+- Signing pi in to a model provider runs on pipes, not a terminal, so a typed key is visible while typing.
+- The build does not update itself, and the `pi-gpui://` scheme is not registered with Windows.
+
 ## Linux
 
 The Linux app is the same code as the Mac app. What differs:
@@ -164,7 +195,7 @@ script/bundle-linux.sh  # Linux: target/release/pi-gpui.app and the release tarb
 script/release.sh       # tag the Cargo.toml version; CI builds and publishes the release
 ```
 
-Rust 1.90 (pinned). On macOS you need Xcode; shaders compile at startup, so the Metal Toolchain is not needed. On Debian and Ubuntu `script/linux-deps.sh` installs the libraries the build needs (xkbcommon, Wayland, XCB, fontconfig, freetype); other distributions have the same ones under their own names. The bundle scripts write `THIRD_PARTY_LICENSES.txt` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`); without it they skip that file outside CI. Set `PI_GPUI_PRETEND_VERSION=<older>` to try the update flow against a real release.
+Rust 1.90 (pinned). On macOS you need Xcode; shaders compile at startup, so the Metal Toolchain is not needed. On Windows `cargo build --release` is the whole build (MSVC tools plus Rust, see [Windows](#windows)); there is no bundle script yet. On Debian and Ubuntu `script/linux-deps.sh` installs the libraries the build needs (xkbcommon, Wayland, XCB, fontconfig, freetype); other distributions have the same ones under their own names. The bundle scripts write `THIRD_PARTY_LICENSES.txt` with [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`); without it they skip that file outside CI. Set `PI_GPUI_PRETEND_VERSION=<older>` to try the update flow against a real release.
 
 Working on the Linux app from a Mac: [docs/LINUX_VM.md](docs/LINUX_VM.md) describes a local VM with a desktop that can be built in, clicked and screenshotted from the command line.
 
