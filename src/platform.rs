@@ -70,7 +70,42 @@ pub fn start_window_drag(window: &Window) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Starting a window move by hand on Windows: gpui 0.2.2 has no
+/// `Window::start_window_move` there (the trait default does nothing).
+///
+/// The window is drawn without a caption, so the title bar is ours and Windows
+/// never hears about the drag. Handing it the mouse and a pretend left-button
+/// press on the caption puts it in its own move loop: the window follows the
+/// cursor, snaps to screen edges and stops on release, as in any other app.
+#[cfg(target_os = "windows")]
+pub fn start_window_drag(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, SendMessageW, WM_NCLBUTTONDOWN};
+
+    // SAFETY: the handle belongs to gpui's live window, which is on this thread,
+    // and both calls are standard Win32 window management.
+    unsafe {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = HWND(win32.hwnd.get() as *mut core::ffi::c_void);
+        // The window must own the mouse for the move loop to follow it.
+        let _ = ReleaseCapture();
+        SendMessageW(
+            hwnd,
+            WM_NCLBUTTONDOWN,
+            Some(WPARAM(HTCAPTION as usize)),
+            Some(LPARAM(0)),
+        );
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
 pub fn start_window_drag(window: &Window) {
     window.start_window_move();
 }

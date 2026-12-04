@@ -69,6 +69,7 @@ icons! {
     PanelLeft => "panel_left",
     PanelRight => "panel_right",
     Pencil => "pencil",
+    Pin => "pin",
     Plus => "plus",
     Refresh => "refresh",
     Restore => "restore",

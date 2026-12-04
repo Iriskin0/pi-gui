@@ -337,6 +337,9 @@ pub struct HubView {
     title_bar_drag_pending: bool,
     /// Hidden from the sidebar by the user (app state, pi's files untouched).
     hidden_sessions: HashSet<PathBuf>,
+    /// Kept at the top of its project, above the sessions sorted by recency:
+    /// a session that spawns subagents stays where it was put.
+    pinned_sessions: HashSet<PathBuf>,
     /// Workspaces whose hidden sessions are shown for now.
     show_hidden: HashSet<PathBuf>,
     session_menu: Option<SessionMenu>,
@@ -514,6 +517,7 @@ impl HubView {
             focus_active_chat: false,
             title_bar_drag_pending: false,
             hidden_sessions: HashSet::new(),
+            pinned_sessions: HashSet::new(),
             show_hidden: HashSet::new(),
             session_menu: None,
             app_menu: None,
@@ -570,6 +574,11 @@ impl HubView {
             .state_path
             .as_deref()
             .map(load_hidden_sessions)
+            .unwrap_or_default();
+        this.pinned_sessions = this
+            .state_path
+            .as_deref()
+            .map(load_pinned_sessions)
             .unwrap_or_default();
         if let Some(path) = initial_workspace {
             this.add_workspace(path.clone(), cx);
@@ -1657,6 +1666,7 @@ impl HubView {
             "expandDetails": cx.global::<DetailsExpanded>().expanded,
             "docks": self.docks.to_json(),
             "hiddenSessions": self.hidden_sessions.iter().collect::<Vec<_>>(),
+            "pinnedSessions": self.pinned_sessions.iter().collect::<Vec<_>>(),
             "workspaces": self.workspaces.iter().map(|entry| json!({
                 "path": entry.path,
                 "expanded": entry.expanded,
@@ -2568,6 +2578,9 @@ impl HubView {
                 hidden: self.hidden_sessions.contains(&summary.path) && !is_active,
             });
         }
+        // Pinned sessions first, the rest as they came: open chats, then by
+        // recency.
+        pinned_first(&mut rows, &self.pinned_sessions);
         rows
     }
 
@@ -2603,6 +2616,16 @@ impl HubView {
                 } else {
                     Color::Muted
                 })
+                .into_any_element()
+        } else if row
+            .file
+            .as_ref()
+            .is_some_and(|file| self.pinned_sessions.contains(file))
+        {
+            // Pinned: the marker says so instead of the usual dot.
+            Icon::new(IconName::Pin)
+                .size(IconSize::XSmall)
+                .color(Color::Accent)
                 .into_any_element()
         } else if row.open_chat.is_some() {
             Indicator::dot(Color::Muted).into_any_element()
@@ -2757,6 +2780,10 @@ impl HubView {
             .file
             .as_ref()
             .is_some_and(|file| self.hidden_sessions.contains(file));
+        let pinned = row
+            .file
+            .as_ref()
+            .is_some_and(|file| self.pinned_sessions.contains(file));
         let item =
             |id: &'static str, icon: IconName, label: &'static str, color: Color, enabled: bool| {
                 h_flex()
@@ -2789,6 +2816,26 @@ impl HubView {
             }
         }));
         let has_file = row.file.is_some();
+        let pin = item(
+            "menu-pin",
+            IconName::Pin,
+            if pinned {
+                "Unpin session"
+            } else {
+                "Pin to the top"
+            },
+            Color::Default,
+            has_file,
+        )
+        .on_click(cx.listener({
+            let file = row.file.clone();
+            move |this, _, _, cx| {
+                this.session_menu = None;
+                if let Some(file) = &file {
+                    this.toggle_pinned(file.clone(), cx);
+                }
+            }
+        }));
         let hide = item(
             "menu-hide",
             if hidden {
@@ -2858,6 +2905,7 @@ impl HubView {
                         cx.notify();
                     }))
                     .child(rename)
+                    .child(pin)
                     .child(hide)
                     .children(close)
                     .child(div().my(px(4.)).h(px(1.)).bg(colors.border_variant))
@@ -2951,6 +2999,16 @@ impl HubView {
     fn toggle_hidden(&mut self, file: PathBuf, cx: &mut Context<Self>) {
         if !self.hidden_sessions.remove(&file) {
             self.hidden_sessions.insert(file);
+        }
+        self.save(cx);
+        cx.notify();
+    }
+
+    /// Keeps a session above the others of its project, or lets it fall back
+    /// into the order by recency.
+    fn toggle_pinned(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        if !self.pinned_sessions.remove(&file) {
+            self.pinned_sessions.insert(file);
         }
         self.save(cx);
         cx.notify();
@@ -3103,6 +3161,7 @@ impl HubView {
             cx.notify();
             return;
         }
+        self.pinned_sessions.remove(&file);
         // Close our pi process for it first (dropping the chat closes stdin).
         if let Some(view) = &row.open_chat {
             if self.active_chat.as_ref() == Some(view) {
@@ -5100,14 +5159,24 @@ fn load_state(path: &Path) -> Vec<(PathBuf, bool)> {
 }
 
 fn load_hidden_sessions(path: &Path) -> HashSet<PathBuf> {
+    load_session_set(path, "hiddenSessions")
+}
+
+fn load_pinned_sessions(path: &Path) -> HashSet<PathBuf> {
+    load_session_set(path, "pinnedSessions")
+}
+
+/// Session paths the state file remembers under `key`.
+fn load_session_set(path: &Path, key: &str) -> HashSet<PathBuf> {
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|state| {
-            state["hiddenSessions"].as_array().map(|paths| {
+            state[key].as_array().map(|paths| {
                 paths
                     .iter()
                     .filter_map(|path| path.as_str().map(PathBuf::from))
+                    .map(|path| sessions::plain_path(&path))
                     .collect()
             })
         })
@@ -5133,3 +5202,81 @@ fn write_atomically(path: &Path, value: &Value) -> Result<(), String> {
 }
 
 pub(crate) use crate::platform::open_in_editor;
+
+/// Puts the pinned sessions of `rows` first, the rest as they are: the sidebar
+/// lists open chats and then sessions by recency, and pinning must not shuffle
+/// either group.
+fn pinned_first(rows: &mut [SessionRow], pinned: &HashSet<PathBuf>) {
+    rows.sort_by_key(|row| {
+        !row
+            .file
+            .as_ref()
+            .is_some_and(|file| pinned.contains(file))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(file: &str, rows: &mut Vec<SessionRow>) {
+        rows.push(SessionRow {
+            id: ElementId::Name(file.to_string().into()),
+            title: file.to_string(),
+            open_chat: None,
+            workspace: PathBuf::from("/project"),
+            file: Some(PathBuf::from(file)),
+            age: None,
+            hidden: false,
+        });
+    }
+
+    fn titles(rows: &[SessionRow]) -> Vec<&str> {
+        rows.iter().map(|row| row.title.as_str()).collect()
+    }
+
+    #[test]
+    fn pinned_sessions_come_first_and_keep_their_order() {
+        let pinned: HashSet<PathBuf> = [PathBuf::from("/b"), PathBuf::from("/d")]
+            .into_iter()
+            .collect();
+        let mut rows = Vec::new();
+        for file in ["/a", "/b", "/c", "/d"] {
+            row(file, &mut rows);
+        }
+        pinned_first(&mut rows, &pinned);
+        assert_eq!(titles(&rows), ["/b", "/d", "/a", "/c"]);
+    }
+
+    #[test]
+    fn nothing_pinned_leaves_the_order_alone() {
+        let pinned = HashSet::new();
+        let mut rows = Vec::new();
+        for file in ["/a", "/b"] {
+            row(file, &mut rows);
+        }
+        pinned_first(&mut rows, &pinned);
+        assert_eq!(titles(&rows), ["/a", "/b"]);
+    }
+
+    #[test]
+    fn a_row_still_starting_pi_stays_with_the_others() {
+        let pinned: HashSet<PathBuf> = [PathBuf::from("/b")].into_iter().collect();
+        let mut rows = Vec::new();
+        for file in ["/a", "/b"] {
+            row(file, &mut rows);
+        }
+        // A session pi has not written yet has no file to pin.
+        rows.push(SessionRow {
+            id: ElementId::Name("new".into()),
+            title: "/new".to_string(),
+            open_chat: None,
+            workspace: PathBuf::from("/project"),
+            file: None,
+            age: None,
+            hidden: false,
+        });
+        pinned_first(&mut rows, &pinned);
+        assert_eq!(titles(&rows), ["/b", "/a", "/new"]);
+    }
+}
