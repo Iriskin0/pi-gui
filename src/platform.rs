@@ -81,10 +81,17 @@ pub fn start_window_drag(window: &Window) {
 pub fn start_window_drag(window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        HTCAPTION, PostMessageW, WM_NCLBUTTONDOWN,
-    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, VK_LBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, PostMessageW, WM_NCLBUTTONDOWN};
+
+    // The app decides when a drag starts, and its flag can outlive the click
+    // that set it: a click on one of the title bar's own buttons eats the mouse
+    // up. Dragging without a button held makes Windows send a press of its own,
+    // which closes whatever popup is open. Only a held button starts a drag.
+    // SAFETY: GetKeyState has no preconditions.
+    if unsafe { GetKeyState(VK_LBUTTON.0 as i32) } >= 0 {
+        return;
+    }
 
     // SAFETY: the handle belongs to gpui's live window, which is on this thread,
     // and both calls are standard Win32 window management.

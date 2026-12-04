@@ -191,6 +191,9 @@ struct SessionMenu {
     position: Point<Pixels>,
 }
 
+/// The app menu rows as they were painted: where each one is, and what it does.
+type AppMenuRows = Rc<RefCell<Vec<(Bounds<Pixels>, AppMenuEntry)>>>;
+
 /// A row of the app menu under `…`, and what a click on it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AppMenuEntry {
@@ -372,7 +375,7 @@ pub struct HubView {
     /// Where the app menu's rows were painted. A click that lands in the same
     /// frame as the pointer moved is hit-tested against the previous one, so it
     /// arrives as a click outside the popup; these bounds say where it really is.
-    app_menu_rows: Rc<RefCell<Vec<(Bounds<Pixels>, AppMenuEntry)>>>,
+    app_menu_rows: AppMenuRows,
     renaming: Option<Renaming>,
     /// Sessions being renamed through a short-lived pi process.
     renaming_sessions: HashSet<PathBuf>,
@@ -2275,6 +2278,17 @@ impl HubView {
                         .occlude()
                         .on_mouse_down_out(cx.listener(
                             |this, event: &MouseDownEvent, window, cx| {
+                                // A press outside the window is not the user clicking
+                                // away from the menu — Windows reports one now and then
+                                // for a captured mouse — so it closes nothing.
+                                let size = window.viewport_size();
+                                if event.position.x < px(0.)
+                                    || event.position.y < px(0.)
+                                    || event.position.x > size.width
+                                    || event.position.y > size.height
+                                {
+                                    return;
+                                }
                                 // A click can arrive here although the pointer is on an
                                 // item: gpui hit-tests a press against the frame it
                                 // painted last, so a press in the same frame as the
@@ -4750,7 +4764,7 @@ impl HubView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.title_bar_drag_pending = false),
             )
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
+            .on_mouse_move(cx.listener(|this, _, window, _| {
                 if std::mem::take(&mut this.title_bar_drag_pending) {
                     platform::start_window_drag(window);
                 }
