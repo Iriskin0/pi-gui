@@ -4,12 +4,14 @@
 //! Every opened session owns its own pi process. Switching between them never
 //! stops work; closing the app closes stdin of each process.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable,
+    AnyElement, AnyView, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable,
     FontWeight, KeyBinding, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, Point, SharedString, StyleRefinement, Subscription, Task, Window, WindowControlArea,
     actions, anchored, deferred, div, point, px,
@@ -189,6 +191,27 @@ struct SessionMenu {
     position: Point<Pixels>,
 }
 
+/// A row of the app menu under `…`, and what a click on it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppMenuEntry {
+    Settings,
+    CheckForUpdates,
+    About,
+    Quit,
+}
+
+impl AppMenuEntry {
+    /// The popup's children, in order, so painted bounds can be matched to rows.
+    /// `None` is the separator.
+    const ROWS: [Option<AppMenuEntry>; 5] = [
+        Some(AppMenuEntry::Settings),
+        Some(AppMenuEntry::CheckForUpdates),
+        Some(AppMenuEntry::About),
+        None,
+        Some(AppMenuEntry::Quit),
+    ];
+}
+
 struct Renaming {
     row: SessionRow,
     input: Entity<TextInput>,
@@ -346,6 +369,10 @@ pub struct HubView {
     /// Linux has no menu bar: Settings, updates and Quit live in this menu,
     /// opened from the title bar. Holds where it opens.
     app_menu: Option<Point<Pixels>>,
+    /// Where the app menu's rows were painted. A click that lands in the same
+    /// frame as the pointer moved is hit-tested against the previous one, so it
+    /// arrives as a click outside the popup; these bounds say where it really is.
+    app_menu_rows: Rc<RefCell<Vec<(Bounds<Pixels>, AppMenuEntry)>>>,
     renaming: Option<Renaming>,
     /// Sessions being renamed through a short-lived pi process.
     renaming_sessions: HashSet<PathBuf>,
@@ -521,6 +548,7 @@ impl HubView {
             show_hidden: HashSet::new(),
             session_menu: None,
             app_menu: None,
+            app_menu_rows: Rc::new(RefCell::new(Vec::new())),
             renaming: None,
             renaming_sessions: HashSet::new(),
             command_held: false,
@@ -2206,32 +2234,36 @@ impl HubView {
                 .children(keys.map(KeyHint::new))
         };
         let settings = item("app-menu-settings", "Settings", Some("⌘,")).on_click(cx.listener(
-            |this, _, window, cx| {
-                this.app_menu = None;
-                this.open_settings(&OpenSettings, window, cx);
-            },
+            |this, _, window, cx| this.activate_app_menu(AppMenuEntry::Settings, window, cx),
         ));
         let updates = item("app-menu-updates", "Check for Updates", None).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.app_menu = None;
-                AutoUpdater::global(cx).update(cx, |updater, cx| updater.check(true, cx));
-                cx.notify();
+            |this, _, window, cx| {
+                this.activate_app_menu(AppMenuEntry::CheckForUpdates, window, cx)
             },
         ));
         let about = item("app-menu-about", "About Pi GPUI", None).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.app_menu = None;
-                cx.open_url("https://github.com/bytesbay/pi-gpui");
-                cx.notify();
-            },
+            |this, _, window, cx| this.activate_app_menu(AppMenuEntry::About, window, cx),
         ));
-        let quit = item("app-menu-quit", "Quit", Some("⌘Q")).on_click(|_, _, cx| cx.quit());
+        let quit = item("app-menu-quit", "Quit", Some("⌘Q")).on_click(
+            cx.listener(|this, _, window, cx| this.activate_app_menu(AppMenuEntry::Quit, window, cx)),
+        );
+        let rows = self.app_menu_rows.clone();
         deferred(
             anchored()
                 .position(position)
                 .anchor(gpui::Corner::TopRight)
                 .child(
                     v_flex()
+                        .on_children_prepainted(move |bounds, _, _| {
+                            // The children are the rows in `AppMenuEntry::ROWS` order.
+                            let mut rows = rows.borrow_mut();
+                            rows.clear();
+                            for (bounds, entry) in bounds.into_iter().zip(AppMenuEntry::ROWS) {
+                                if let Some(entry) = entry {
+                                    rows.push((bounds, entry));
+                                }
+                            }
+                        })
                         .id("app-menu")
                         .w(px(220.))
                         .p(px(4.))
@@ -2241,10 +2273,26 @@ impl HubView {
                         .bg(colors.elevated_surface_background)
                         .shadow_lg()
                         .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.app_menu = None;
-                            cx.notify();
-                        }))
+                        .on_mouse_down_out(cx.listener(
+                            |this, event: &MouseDownEvent, window, cx| {
+                                // A click can arrive here although the pointer is on an
+                                // item: gpui hit-tests a press against the frame it
+                                // painted last, so a press in the same frame as the
+                                // move that brought the pointer to the popup misses it.
+                                // Run the row the popup was painted with instead.
+                                if let Some(entry) = this.app_menu_entry_at(event.position) {
+                                    this.activate_app_menu(entry, window, cx);
+                                    return;
+                                }
+                                if this.app_menu_rows.borrow().iter().any(|(bounds, _)| {
+                                    bounds.contains(&event.position)
+                                }) {
+                                    return;
+                                }
+                                this.app_menu = None;
+                                cx.notify();
+                            },
+                        ))
                         .child(settings)
                         .child(updates)
                         .child(about)
@@ -2254,6 +2302,41 @@ impl HubView {
         )
         .with_priority(1)
         .into_any_element()
+    }
+
+    /// Runs an app menu row: what a click on it does.
+    fn activate_app_menu(
+        &mut self,
+        entry: AppMenuEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match entry {
+            AppMenuEntry::Settings => {
+                self.app_menu = None;
+                self.open_settings(&OpenSettings, window, cx);
+            }
+            AppMenuEntry::CheckForUpdates => {
+                self.app_menu = None;
+                AutoUpdater::global(cx).update(cx, |updater, cx| updater.check(true, cx));
+                cx.notify();
+            }
+            AppMenuEntry::About => {
+                self.app_menu = None;
+                cx.open_url("https://github.com/bytesbay/pi-gpui");
+                cx.notify();
+            }
+            AppMenuEntry::Quit => cx.quit(),
+        }
+    }
+
+    /// The app menu row painted at `position`, if any.
+    fn app_menu_entry_at(&self, position: Point<Pixels>) -> Option<AppMenuEntry> {
+        self.app_menu_rows
+            .borrow()
+            .iter()
+            .find(|(bounds, _)| bounds.contains(&position))
+            .map(|(_, entry)| *entry)
     }
 
     fn move_panel(&mut self, kind: PanelKind, to: DockSide, cx: &mut Context<Self>) {
@@ -4755,18 +4838,22 @@ impl HubView {
                     })
                     .children(self.render_dock_toggle(DockSide::Right, cx))
                     .when(!cfg!(target_os = "macos"), |this| {
-                        this.child(
-                            IconButton::new("app-menu", IconName::Ellipsis)
-                                .toggle_state(self.app_menu.is_some())
-                                .tooltip(Tooltip::text("Settings and more"))
-                                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                    // Below the button, right edges roughly aligned.
-                                    let click = event.position();
-                                    this.app_menu =
-                                        Some(point(click.x + px(14.), click.y + px(18.)));
-                                    cx.notify();
-                                })),
-                        )
+                        // No tooltip while the menu is open: it would be drawn over
+                        // the popup's first rows and swallow the click there.
+                        let button = IconButton::new("app-menu", IconName::Ellipsis)
+                            .toggle_state(self.app_menu.is_some())
+                            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                // Below the button, right edges roughly aligned.
+                                let click = event.position();
+                                this.app_menu = Some(point(click.x + px(14.), click.y + px(18.)));
+                                cx.notify();
+                            }));
+                        let button = if self.app_menu.is_some() {
+                            button
+                        } else {
+                            button.tooltip(Tooltip::text("Settings and more"))
+                        };
+                        this.child(button)
                     })
                     .children(render_window_controls(window)),
             )
