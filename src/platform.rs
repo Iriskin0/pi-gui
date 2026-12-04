@@ -82,7 +82,9 @@ pub fn start_window_drag(window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows::Win32::UI::WindowsAndMessaging::{HTCAPTION, SendMessageW, WM_NCLBUTTONDOWN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HTCAPTION, PostMessageW, WM_NCLBUTTONDOWN,
+    };
 
     // SAFETY: the handle belongs to gpui's live window, which is on this thread,
     // and both calls are standard Win32 window management.
@@ -96,11 +98,16 @@ pub fn start_window_drag(window: &Window) {
         let hwnd = HWND(win32.hwnd.get() as *mut core::ffi::c_void);
         // The window must own the mouse for the move loop to follow it.
         let _ = ReleaseCapture();
-        SendMessageW(
-            hwnd,
+        // Posted, not sent: this runs inside gpui's mouse handler, which holds
+        // the app state open, and the move loop's own messages (WM_MOVE, …)
+        // would panic trying to borrow it again. A posted message is handled
+        // by the outer message loop, where nothing is borrowed. Should the
+        // button be up by then, Windows leaves the loop at once.
+        let _ = PostMessageW(
+            Some(hwnd),
             WM_NCLBUTTONDOWN,
-            Some(WPARAM(HTCAPTION as usize)),
-            Some(LPARAM(0)),
+            WPARAM(HTCAPTION as usize),
+            LPARAM(0),
         );
     }
 }

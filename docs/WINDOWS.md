@@ -91,5 +91,6 @@ The app keeps its files in `%APPDATA%\pi-gpui` and its cache in
   build.
 - Window management comes from gpui's Windows backend, which is less finished
   than the macOS one. Dragging by the title bar is the app's own
-  (`platform::start_window_drag` hands Windows a caption drag), and double-
-  clicking it maximizes; a right click there opens the window menu.
+  (`platform::start_window_drag` posts a caption drag to the window, which
+  Windows runs itself); double-clicking it maximizes, a right click there opens
+  the window menu.
